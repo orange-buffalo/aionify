@@ -1,0 +1,12 @@
+@import "../src/styles.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+html {
+  background-color: var(--background);
+  color-scheme: dark;
+}
+
+body {
+  background-attachment: scroll;
+}

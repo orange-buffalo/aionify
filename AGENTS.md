@@ -9,7 +9,7 @@ This document provides instructions for GitHub Copilot when working on this repo
 Project documentation is organized as follows:
 - `README.md` - Project overview, comprehensive feature list, and links to detailed docs
 - `docs/administration.md` - User administration guide
-- `docs/browser-integrations.md` - Browser integrations guide (Tampermonkey scripts for GitHub and Jira)
+- `docs/browser-integrations.md` - Browser integrations guide (Chromium extension for Jira and Tampermonkey scripts for GitHub and Jira)
 - `docs/deployment.md` - Production deployment guide (configuration, Docker, admin setup)
 - `docs/i18n.md` - Internationalization guide
 - `docs/os-wrappers.md` - Guide for OS-specific wrappers (host bridge protocol and platform setup)
@@ -28,6 +28,8 @@ Project documentation is organized as follows:
 - **Frontend**: React with TypeScript, shadcn-ui components, and Tailwind CSS v4
 - **Build Tools**: Gradle for backend, **Bun for frontend** (never commit `package-lock.json`)
 - Browser userscript title-detection regression tests live in `frontend/src/lib/jira-integration.test.ts` and execute the Jira userscript with a stubbed engine and DOM selectors via the Bun test suite.
+- The Jira Chromium extension lives in `frontend/extension/`, shares the web app’s UI components and theme, and is built separately via `bunBuildChromiumExtension` / `chromiumExtensionZip`. Keep host grants optional and the Aionify token in trusted extension contexts; do not expose a generic HTTP/message proxy to content scripts.
+- The extension build generates its PNG manifest icons from the web app favicon (`frontend/public/favicon.svg`).
 - **Database**: PostgreSQL with Flyway migrations and Micronaut Data JDBC for data access
 - **Testing**: JUnit 5 with Playwright for E2E tests and Testcontainers for database integration
 

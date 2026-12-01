@@ -84,6 +84,7 @@ Manage users, create accounts, and handle activation tokens.
   - API token provisioning for wrappers with explicit user consent
 
 - **Browser Integrations**
+  - First-party Chromium extension for time tracking directly from Jira issue breadcrumbs
   - Tampermonkey scripts for GitHub issues and pull requests
   - Tampermonkey scripts for Jira issues
   - Automatic time tracking start/stop from web pages
@@ -121,7 +122,7 @@ See [Agents Instructions](AGENTS.md) for development guidelines.
 - [Deployment Guide](docs/deployment.md) - How to deploy and configure the application
 - [Administration Guide](docs/administration.md) - User management and administration
 - [Public API Guide](docs/public-api.md) - Programmatic access via REST API
-- [Browser Integrations Guide](docs/browser-integrations.md) - Tampermonkey scripts for GitHub and Jira
+- [Browser Integrations Guide](docs/browser-integrations.md) - Chromium extension for Jira and Tampermonkey scripts for GitHub and Jira
 - [OS Wrappers Guide](docs/os-wrappers.md) - Building native apps that host Aionify
 - [Internationalization Guide](docs/i18n.md) - Working with translations
 - [Agents Instructions](AGENTS.md) - Development guidelines

@@ -107,11 +107,11 @@ The `metadata` field in API requests accepts an array of strings. The following 
 
 - **GitHub Issues:** `gitHubIssue=owner/repo/number` (e.g., `gitHubIssue=facebook/react/12345`)
 - **GitHub Pull Requests:** `gitHubPR=owner/repo/number` (e.g., `gitHubPR=facebook/react/12345`)
-- **Jira Issues:** `jiraIssue=ISSUE-KEY` (e.g., `jiraIssue=PROJ-123`)
+- **Jira Issues:** `jiraIssue=ISSUE-KEY` (e.g., `jiraIssue=PROJ-123`); the Chromium extension also records `jiraSite=ORIGIN` (e.g., `jiraSite=https://team.atlassian.net`) to distinguish issues on different sites
 - **Custom Projects:** `project:name` (e.g., `project:aionify`)
 - **Custom Tags:** `tag:value` (e.g., `tag:urgent`)
 
-These conventions enable browser integration scripts (see [Browser Integrations Guide](./browser-integrations.md)) to automatically match time entries to the pages you're viewing.
+These conventions enable [browser integrations](./browser-integrations.md) to automatically match time entries to the pages you're viewing.
 
 You can use any metadata format for custom integrations.
 

@@ -1,0 +1,63 @@
+.aionify-jira-control {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  align-self: center;
+  gap: var(--ds-space-050, 4px);
+  margin-inline-start: var(--ds-space-100, 8px);
+  list-style: none;
+}
+
+.aionify-jira-control > button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-050, 4px);
+  min-height: var(--ds-space-300, 24px);
+  padding: 0 var(--ds-space-075, 6px);
+  border: 1px solid var(--ds-border, #091e4224);
+  border-radius: var(--ds-radius-medium, 4px);
+  background: transparent;
+  color: var(--ds-text-subtle, #44546f);
+  font: var(--ds-font-body-small, 12px/16px system-ui);
+  font-weight: var(--ds-font-weight-regular, 400);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.aionify-jira-control > button:hover:not(:disabled) {
+  background: var(--ds-background-neutral-subtle-hovered, #091e420f);
+}
+
+.aionify-jira-control > button:active:not(:disabled) {
+  background: var(--ds-background-neutral-subtle-pressed, #091e4224);
+}
+
+.aionify-jira-control > button:focus-visible {
+  outline: var(--ds-border-width-focused, 2px) solid var(--ds-border-focused, #0c66e4);
+  outline-offset: 2px;
+}
+
+.aionify-jira-control > button:disabled {
+  border-color: var(--ds-border-disabled, #091e420f);
+  color: var(--ds-text-disabled, #091e424f);
+  cursor: default;
+}
+
+.aionify-jira-control > button > svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.aionify-jira-control > [role="status"] {
+  max-width: 16rem;
+  color: var(--ds-text-danger, #ae2e24);
+  font: var(--ds-font-body-small, 12px/16px system-ui);
+  white-space: normal;
+}
+
+.aionify-jira-control > [role="status"]:empty {
+  display: none;
+}

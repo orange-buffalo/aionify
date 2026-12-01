@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Jira work item fixture</title>
+    <style>
+      :root {
+        --ds-font-body: 14px/20px system-ui;
+        --ds-background-neutral: #091e420f;
+        --ds-background-neutral-subtle-hovered: #091e420f;
+        --ds-border: #091e4224;
+        --ds-text: #172b4d;
+        --ds-text-subtle: #44546f;
+        background: #fff;
+        color: var(--ds-text);
+        font: var(--ds-font-body);
+      }
+      :root[data-color-mode="dark"] {
+        --ds-background-neutral: #a1bdd914;
+        --ds-background-neutral-subtle-hovered: #a1bdd914;
+        --ds-border: #a6c5e229;
+        --ds-text: #b6c2cf;
+        --ds-text-subtle: #9fadbc;
+        background: #1d2125;
+      }
+      body { margin: 24px; }
+      ol { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; list-style: none; padding: 0; }
+      a { color: inherit; text-decoration: none; }
+      .copy { border: 0; border-radius: 4px; background: var(--ds-background-neutral); color: inherit; padding: 7px; }
+    </style>
+  </head>
+  <body>
+    <main data-testid="work-item-layout.content-section"></main>
+    <template id="work-item">
+      <div id="jira-issue-header">
+        <div data-component-selector="breadcrumbs-wrapper"><nav aria-label="Breadcrumbs"><ol>
+          <li><a href="#">Projects</a></li>
+          <li><a href="#">Project</a></li>
+          <li data-testid="breadcrumbs.breadcrumb-parent-issue-container"><a href="#">PROJ-1</a></li>
+          <li data-testid="issue.views.issue-base.foundation.breadcrumbs.breadcrumb-current-issue-container">
+            <a href="#" aria-current="page" data-testid="issue.views.issue-base.foundation.breadcrumbs.current-issue.item">PROJ-2</a>
+          </li>
+          <li><button class="copy" aria-label="Copy link">↗</button></li>
+        </ol></nav></div>
+      </div>
+      <h1 data-testid="work.item.summary.heading">A subtask of PROJ-1</h1>
+    </template>
+    <script>
+      function showIssue(key = "PROJ-2", summary = "A subtask of PROJ-1") {
+        const workItem = document.querySelector("#work-item").content.cloneNode(true);
+        workItem.querySelector("[aria-current]").textContent = key;
+        workItem.querySelector("h1").textContent = summary;
+        document.querySelector("main").replaceChildren(workItem);
+      }
+      if (!location.search.includes("late")) showIssue();
+    </script>
+  </body>
+</html>
