@@ -255,6 +255,45 @@ tasks.register<Exec>("bunBuild") {
         .withPropertyName("distDirectory")
 }
 
+val chromiumExtensionDir = layout.buildDirectory.dir("chromium-extension/unpacked")
+val bunBuildChromiumExtension by tasks.registering(Exec::class) {
+    description = "Build the unpacked Aionify Chromium extension"
+    group = "build"
+    dependsOn("bunInstall")
+    workingDir = file("frontend")
+    commandLine(
+        "bun",
+        "run",
+        "extension/build.ts",
+        chromiumExtensionDir.get().asFile.absolutePath,
+        project.version.toString(),
+    )
+    inputs.property("extensionVersion", project.version.toString())
+    inputs
+        .files("frontend/package.json", "frontend/bun.lock", "frontend/tsconfig.json", "frontend/public/favicon.svg")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("frontend/extension").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("frontend/src").withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(chromiumExtensionDir)
+}
+
+tasks.register<Zip>("chromiumExtensionZip") {
+    description = "Package the Chromium extension for GitHub Releases"
+    group = "distribution"
+    dependsOn(bunBuildChromiumExtension)
+    from(chromiumExtensionDir)
+    destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+    archiveFileName.set("aionify-chromium-extension-${project.version}.zip")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
+tasks.test {
+    dependsOn(bunBuildChromiumExtension)
+    inputs.dir(chromiumExtensionDir).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("aionify.chromium.extension.dir", chromiumExtensionDir.get().asFile.absolutePath)
+}
+
 // Prettier tasks for frontend code formatting
 tasks.register<Exec>("prettierCheck") {
     description = "Check frontend code formatting with Prettier"
@@ -280,7 +319,7 @@ tasks.register<Exec>("bunTest") {
     dependsOn("bunInstall")
 
     inputs
-        .dir("frontend/src")
+        .files(fileTree("frontend/src"), fileTree("frontend/extension"))
         .withPropertyName("frontendSourceFiles")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }

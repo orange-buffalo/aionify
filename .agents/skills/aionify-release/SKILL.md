@@ -220,7 +220,19 @@ When rewriting entries:
 
 Before creating the GitHub release, show the generated notes to the user and ask for confirmation. If the user requests changes, edit the temp file and show the updated notes before continuing.
 
-### 5. Push the Release Commit and Tag
+### 5. Build the Chromium Extension Asset
+
+Build the extension from the release commit before pushing anything. Bun must be installed.
+
+```bash
+./gradlew chromiumExtensionZip --console=plain
+chromium_extension_zip="build/distributions/aionify-chromium-extension-${new_version}.zip"
+test -s "$chromium_extension_zip"
+```
+
+Stop if the build fails or the versioned ZIP is missing or empty. It must contain `manifest.json` at the ZIP root so users can extract it and choose **Load unpacked**.
+
+### 6. Push the Release Commit and Tag
 
 Push the release commit first, then the tag:
 
@@ -231,12 +243,12 @@ git push origin "$new_tag"
 
 Stop if either push fails. Do not create the GitHub release if the commit or tag push did not succeed.
 
-### 6. Create the Draft GitHub Release
+### 7. Create the Draft GitHub Release
 
 Create the release in draft state:
 
 ```bash
-gh release create "$new_tag" \
+gh release create "$new_tag" "$chromium_extension_zip" \
   --title "$new_tag" \
   --notes-file "$notes_file" \
   --draft \
@@ -250,7 +262,7 @@ Then fetch the release URL:
 release_url="$(gh release view "$new_tag" --json url --jq .url)"
 ```
 
-### 7. Find the CI Build
+### 8. Find the CI Build
 
 After pushing, find the CI run for the release commit on `main`:
 
@@ -261,13 +273,14 @@ ci_url="$(gh run list --workflow ci.yml --branch main --commit "$release_sha" --
 
 If no CI run is found, check whether the workflow file has a different name or whether the push has not yet been picked up.
 
-### 8. Final Report
+### 9. Final Report
 
 When finished, report:
 
 - The new version and tag.
 - The previous release tag or note that this is the first release.
 - The release URL.
+- The attached Chromium extension ZIP name.
 - The CI run URL if found.
 - The commit range covered by the release notes.
 

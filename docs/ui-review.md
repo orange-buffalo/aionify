@@ -34,3 +34,5 @@ TESTCONTAINERS_RYUK_DISABLED=true ./gradlew test \
 ```
 
 Use `captureUiReviewScreenshot(...)` from the relevant Playwright test instead of creating a separate screenshot-only test unless there is a strong reason to do so.
+
+For the Chromium extension, run `./gradlew test --tests '*ChromiumExtensionPlaywrightTest'`. This test loads the unpacked extension in an isolated browser profile, uses a local Jira fixture, and captures the settings page and Jira button without a running Aionify server.

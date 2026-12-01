@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Aionify for Jira",
+  "description": "Track time in Aionify directly from Jira work items.",
+  "minimum_chrome_version": "103",
+  "permissions": ["storage", "scripting"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" },
+  "options_page": "options.html",
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  },
+  "action": {
+    "default_title": "Aionify settings",
+    "default_icon": {
+      "16": "icon-16.png",
+      "32": "icon-32.png"
+    }
+  }
+}
