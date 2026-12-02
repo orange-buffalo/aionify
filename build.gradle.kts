@@ -3,7 +3,7 @@ import java.time.Duration
 plugins {
     kotlin("jvm") version "2.4.21"
     kotlin("plugin.allopen") version "2.4.21"
-    id("com.google.devtools.ksp") version "2.3.12"
+    id("com.google.devtools.ksp") version "2.3.14"
     id("io.micronaut.application") version "5.0.2"
     id("io.micronaut.docker") version "5.0.2"
     id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
