@@ -13,6 +13,8 @@ import { User, LogOut, Menu, Settings } from "lucide-react";
 import { useState } from "react";
 import { TOKEN_KEY } from "@/lib/constants";
 import { Logo } from "@/components/ui/logo";
+import { apiPost } from "@/lib/api";
+import { FormMessage } from "@/components/ui/form-message";
 
 export interface NavItem {
   label: string;
@@ -32,17 +34,15 @@ export function TopNav({ menuItems, userName, greeting }: TopNavProps) {
   const location = useLocation();
   const { t } = useTranslation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
 
   const handleLogout = async () => {
     // Call backend logout to clear remember me cookie
     try {
-      await fetch("/api-ui/auth/logout", {
-        method: "POST",
-        credentials: "include", // Include cookies
-      });
-    } catch (error) {
-      console.error("Logout API call failed:", error);
-      // Continue with logout even if API call fails
+      await apiPost("/api-ui/auth/logout", {});
+    } catch {
+      setLogoutError(true);
+      return;
     }
 
     // Clear local storage
@@ -70,6 +70,7 @@ export function TopNav({ menuItems, userName, greeting }: TopNavProps) {
 
   return (
     <nav className="w-full bg-card border-b border-border shadow-md" data-testid="top-nav">
+      {logoutError && <FormMessage type="error" message={t("common.error")} testId="logout-error" />}
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-16">
           {/* Logo / Brand */}

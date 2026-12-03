@@ -37,12 +37,14 @@ class JwtTokenService(
         userId: Long,
         isAdmin: Boolean,
         greeting: String,
+        sessionId: String,
     ): String {
         val roles = if (isAdmin) listOf("admin", "user") else listOf("user")
 
         val attributes =
             mapOf(
                 "userId" to userId,
+                "sid" to sessionId,
                 "greeting" to greeting,
                 "isAdmin" to isAdmin,
             )
@@ -69,12 +71,14 @@ class JwtTokenService(
         isAdmin: Boolean,
         greeting: String,
         expirationSeconds: Long,
+        sessionId: String,
     ): String {
         val roles = if (isAdmin) listOf("admin", "user") else listOf("user")
 
         val attributes =
             mapOf(
                 "userId" to userId,
+                "sid" to sessionId,
                 "greeting" to greeting,
                 "isAdmin" to isAdmin,
             )

@@ -3,6 +3,7 @@ package io.orangebuffalo.aionify.auth
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest
 import io.orangebuffalo.aionify.TestDatabaseSupport
 import io.orangebuffalo.aionify.domain.User
+import io.orangebuffalo.aionify.domain.UserWithId
 import jakarta.inject.Inject
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
@@ -128,7 +129,10 @@ class AuthServiceTest {
             )
 
         // When: Refreshing token
-        val response = authService.refreshToken(testUserName)
+        val jwt =
+            com.nimbusds.jwt.SignedJWT
+                .parse(authService.authenticate(testUserName, testPassword).token)
+        val response = authService.refreshToken(UserWithId(user, requireNotNull(user.id), jwt.jwtClaimsSet.getStringClaim("sid")))
 
         // Then: Response should contain a valid new token
         assertNotNull(response.token, "Token should not be null")
@@ -145,7 +149,8 @@ class AuthServiceTest {
 
         // When/Then: Token refresh should fail
         assertThrows(AuthenticationException::class.java) {
-            authService.refreshToken("nonexistent")
+            val missing = User.create(userName = "missing", passwordHash = "", greeting = "", isAdmin = false, locale = java.util.Locale.US)
+            authService.refreshToken(UserWithId(missing, -1, "missing"))
         }
     }
 }

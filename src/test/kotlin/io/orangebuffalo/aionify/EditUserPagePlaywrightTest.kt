@@ -203,7 +203,7 @@ class EditUserPagePlaywrightTest : PlaywrightTestBase() {
         assertThat(regenerateButton).isVisible()
     }
 
-    private fun buildActivationUrl(token: String): String = "$baseUrl/activate?token=$token"
+    private fun buildActivationUrl(token: String): String = "$baseUrl/activate#token=$token"
 
     @Test
     fun `should show message when no activation token exists`() {
@@ -250,7 +250,7 @@ class EditUserPagePlaywrightTest : PlaywrightTestBase() {
         assertThat(activationUrl).isVisible()
         val urlValue = activationUrl.inputValue()
         assert(!urlValue.contains("old-activation-token")) { "Old token should not be in URL" }
-        assert(urlValue.contains("/activate?token=")) { "New token should be in URL" }
+        assert(urlValue.contains("/activate#token=")) { "New token should be in URL" }
     }
 
     @Test
@@ -273,7 +273,7 @@ class EditUserPagePlaywrightTest : PlaywrightTestBase() {
         val activationUrl = page.locator("[data-testid='activation-url']")
         assertThat(activationUrl).isVisible()
         val urlValue = activationUrl.inputValue()
-        assert(urlValue.contains("/activate?token=")) { "Token should be in URL" }
+        assert(urlValue.contains("/activate#token=")) { "Token should be in URL" }
 
         // Verify token was saved in database
         val token = activationTokenRepository.findByUserId(requireNotNull(regularUser.id))

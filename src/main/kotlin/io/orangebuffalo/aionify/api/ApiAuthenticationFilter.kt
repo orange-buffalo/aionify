@@ -10,6 +10,7 @@ import io.micronaut.http.annotation.Filter
 import io.micronaut.http.filter.HttpServerFilter
 import io.micronaut.http.filter.ServerFilterChain
 import io.orangebuffalo.aionify.auth.AuthenticationHelper
+import io.orangebuffalo.aionify.auth.ClientAddress
 import io.orangebuffalo.aionify.domain.UserApiAccessTokenRepository
 import io.orangebuffalo.aionify.domain.UserRepository
 import org.reactivestreams.Publisher
@@ -27,6 +28,7 @@ class ApiAuthenticationFilter(
     private val userApiAccessTokenRepository: UserApiAccessTokenRepository,
     private val userRepository: UserRepository,
     private val apiRateLimitingService: ApiRateLimitingService,
+    private val clientAddress: ClientAddress,
 ) : HttpServerFilter,
     Ordered {
     private val log = LoggerFactory.getLogger(ApiAuthenticationFilter::class.java)
@@ -43,20 +45,25 @@ class ApiAuthenticationFilter(
         }
 
         // Skip authentication for /api/schema endpoint
-        if (request.path.startsWith("/api/schema")) {
+        if (request.path == "/api/schema" && request.method == io.micronaut.http.HttpMethod.GET) {
             log.trace("Skipping authentication for /api/schema endpoint")
             return chain.proceed(request)
         }
 
-        val ipAddress = request.remoteAddress.address.hostAddress
+        val ipAddress = clientAddress.of(request)
 
         // Check if IP is blocked due to too many failed attempts
-        if (apiRateLimitingService.isBlocked(ipAddress)) {
+        if (!apiRateLimitingService.reserve(ipAddress)) {
             log.debug("API authentication: IP {} is blocked due to too many failed attempts", ipAddress)
             return Mono.just(
                 HttpResponse
                     .status<Map<String, String>>(HttpStatus.TOO_MANY_REQUESTS)
-                    .body(mapOf("error" to "Too many failed authentication attempts. Please try again later.")),
+                    .body(
+                        mapOf(
+                            "error" to "Too many failed authentication attempts. Please try again later.",
+                            "errorCode" to "RATE_LIMIT_EXCEEDED",
+                        ),
+                    ),
             )
         }
 
@@ -64,11 +71,10 @@ class ApiAuthenticationFilter(
         val authHeader = request.headers.get("Authorization")
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
             log.debug("API authentication: Missing or invalid Authorization header from IP {}", ipAddress)
-            apiRateLimitingService.recordFailedAttempt(ipAddress)
             return Mono.just(
                 HttpResponse
                     .status<Map<String, String>>(HttpStatus.UNAUTHORIZED)
-                    .body(mapOf("error" to "Missing or invalid Authorization header")),
+                    .body(mapOf("error" to "Missing or invalid Authorization header", "errorCode" to "INVALID_CREDENTIALS")),
             )
         }
 
@@ -78,11 +84,10 @@ class ApiAuthenticationFilter(
         val apiAccessToken = userApiAccessTokenRepository.findByToken(token).orElse(null)
         if (apiAccessToken == null) {
             log.debug("API authentication: Invalid token from IP {}", ipAddress)
-            apiRateLimitingService.recordFailedAttempt(ipAddress)
             return Mono.just(
                 HttpResponse
                     .status<Map<String, String>>(HttpStatus.UNAUTHORIZED)
-                    .body(mapOf("error" to "Invalid API token")),
+                    .body(mapOf("error" to "Invalid API token", "errorCode" to "INVALID_CREDENTIALS")),
             )
         }
 
@@ -90,11 +95,10 @@ class ApiAuthenticationFilter(
         val user = userRepository.findById(apiAccessToken.userId).orElse(null)
         if (user == null) {
             log.warn("API authentication: User not found for token from IP {}", ipAddress)
-            apiRateLimitingService.recordFailedAttempt(ipAddress)
             return Mono.just(
                 HttpResponse
                     .status<Map<String, String>>(HttpStatus.UNAUTHORIZED)
-                    .body(mapOf("error" to "Invalid API token")),
+                    .body(mapOf("error" to "Invalid API token", "errorCode" to "INVALID_CREDENTIALS")),
             )
         }
 

@@ -132,6 +132,7 @@ Conventional Commits provide a standardized way to communicate the nature of cha
 - Use `@Singleton` for dependency injection (Micronaut CDI)
 - Use Micronaut Data JDBC with repository interfaces (`@JdbcRepository`)
 - Security headers are applied centrally by `config/SecurityHeadersFilter`; endpoint-specific policies must not replace them with weaker values
+- Browser JWTs must carry the immutable `userId` and a live PostgreSQL browser session (`sid`). Refresh and SSE tickets inherit the issuing session; only password login may start a new session. Keep address-based abuse controls behind the explicit trusted-proxy boundary.
 - Follow Kotlin naming conventions (camelCase for functions/properties)
 - All DTOs used in REST endpoints must have `@Introspected` annotation for serialization/validation
 - **CRITICAL: All error responses MUST include an `errorCode` field** for frontend internationalization (see UserResource.kt and UserAdminResource.kt for examples)

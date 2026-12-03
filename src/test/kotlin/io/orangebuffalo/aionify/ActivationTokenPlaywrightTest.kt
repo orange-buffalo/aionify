@@ -39,7 +39,10 @@ class ActivationTokenPlaywrightTest : PlaywrightTestBase() {
             testDatabaseSupport.insert(
                 ActivationToken(
                     userId = requireNotNull(testUser.id),
-                    token = "valid-test-token-123",
+                    token =
+                        java.util.UUID
+                            .randomUUID()
+                            .toString(),
                     expiresAt = timeInTestTz("2024-03-16", "03:30").plus(24, ChronoUnit.HOURS),
                     createdAt = timeInTestTz("2024-03-16", "03:30"),
                 ),
@@ -48,7 +51,7 @@ class ActivationTokenPlaywrightTest : PlaywrightTestBase() {
 
     @Test
     fun `should display activation page with all required elements`() {
-        page.navigate("/activate?token=valid-test-token-123")
+        page.navigate("/activate#token=${validToken.token}")
 
         // Wait for validation to complete
         page.waitForSelector("[data-testid='greeting-message']")
@@ -78,11 +81,18 @@ class ActivationTokenPlaywrightTest : PlaywrightTestBase() {
         // Verify set password button
         val setPasswordButton = page.locator("[data-testid='set-password-button']")
         assertThat(setPasswordButton).isVisible()
+        org.junit.jupiter.api.Assertions
+            .assertEquals("$baseUrl/activate", page.url())
+        passwordInput.fill("short")
+        confirmPasswordInput.fill("short")
+        setPasswordButton.click()
+        assertThat(page.getByTestId("set-password-error")).containsText("at least 12")
+        captureUiReviewScreenshot("password-policy", viewportWidth = 390)
     }
 
     @Test
     fun `should toggle password visibility`() {
-        page.navigate("/activate?token=valid-test-token-123")
+        page.navigate("/activate?token=${validToken.token}")
         page.waitForSelector("[data-testid='greeting-message']")
 
         val passwordInput = page.locator("[data-testid='password-input']")
@@ -154,7 +164,7 @@ class ActivationTokenPlaywrightTest : PlaywrightTestBase() {
 
     @Test
     fun `should show error when passwords do not match`() {
-        page.navigate("/activate?token=valid-test-token-123")
+        page.navigate("/activate?token=${validToken.token}")
         page.waitForSelector("[data-testid='greeting-message']")
 
         // Enter mismatched passwords
@@ -173,7 +183,7 @@ class ActivationTokenPlaywrightTest : PlaywrightTestBase() {
 
     @Test
     fun `should show error when password is too long`() {
-        page.navigate("/activate?token=valid-test-token-123")
+        page.navigate("/activate?token=${validToken.token}")
         page.waitForSelector("[data-testid='greeting-message']")
 
         // Enter a password that is exactly 50 characters (should be OK)
@@ -191,7 +201,7 @@ class ActivationTokenPlaywrightTest : PlaywrightTestBase() {
 
     @Test
     fun `should show error when password is empty`() {
-        page.navigate("/activate?token=valid-test-token-123")
+        page.navigate("/activate?token=${validToken.token}")
         page.waitForSelector("[data-testid='greeting-message']")
 
         // Try to submit without entering passwords
@@ -208,7 +218,7 @@ class ActivationTokenPlaywrightTest : PlaywrightTestBase() {
 
     @Test
     fun `should successfully set password and redirect to login`() {
-        page.navigate("/activate?token=valid-test-token-123")
+        page.navigate("/activate?token=${validToken.token}")
         page.waitForSelector("[data-testid='greeting-message']")
 
         // Enter valid password
@@ -237,7 +247,7 @@ class ActivationTokenPlaywrightTest : PlaywrightTestBase() {
 
     @Test
     fun `should invalidate token after successful password set`() {
-        page.navigate("/activate?token=valid-test-token-123")
+        page.navigate("/activate?token=${validToken.token}")
         page.waitForSelector("[data-testid='greeting-message']")
 
         // Set password successfully
@@ -249,7 +259,7 @@ class ActivationTokenPlaywrightTest : PlaywrightTestBase() {
         page.waitForURL("**/login")
 
         // Try to use the same token again
-        page.navigate("/activate?token=valid-test-token-123")
+        page.navigate("/activate?token=${validToken.token}")
 
         // Wait for validation error
         page.waitForSelector("[data-testid='token-error']")
@@ -321,8 +331,8 @@ class ActivationTokenPlaywrightTest : PlaywrightTestBase() {
         // First attempt should succeed
         page.navigate("/activate?token=$rateLimitTestToken")
         page.waitForSelector("[data-testid='greeting-message']")
-        page.locator("[data-testid='password-input']").fill("testpass123")
-        page.locator("[data-testid='confirm-password-input']").fill("testpass123")
+        page.locator("[data-testid='password-input']").fill("testpassword123")
+        page.locator("[data-testid='confirm-password-input']").fill("testpassword123")
         page.locator("[data-testid='set-password-button']").click()
         page.waitForURL("**/login")
 

@@ -7,4 +7,5 @@ package io.orangebuffalo.aionify.domain
 data class UserWithId(
     val user: User,
     val id: Long,
+    val sessionId: String? = null,
 )

@@ -6,12 +6,11 @@ import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.annotation.Body
 import io.micronaut.http.annotation.Controller
-import io.micronaut.http.annotation.Get
 import io.micronaut.http.annotation.Post
-import io.micronaut.http.annotation.QueryValue
 import io.micronaut.security.annotation.Secured
 import io.micronaut.security.rules.SecurityRule
 import io.micronaut.serde.annotation.Serdeable
+import io.orangebuffalo.aionify.auth.ClientAddress
 import io.swagger.v3.oas.annotations.Hidden
 import jakarta.transaction.Transactional
 import jakarta.validation.Valid
@@ -25,19 +24,19 @@ import jakarta.validation.constraints.Size
 open class ActivationResource(
     private val activationTokenService: ActivationTokenService,
     private val rateLimitingService: RateLimitingService,
+    private val clientAddress: ClientAddress,
 ) {
     private val log = org.slf4j.LoggerFactory.getLogger(ActivationResource::class.java)
 
-    @Get("/validate")
+    @Post("/validate")
     open fun validateToken(
-        @QueryValue token: String,
+        @Valid @Body body: ValidateTokenRequest,
         request: HttpRequest<*>,
     ): HttpResponse<*> {
-        val clientId = getClientIdentifier(request, token)
+        val token = body.token
 
         // Check rate limiting
-        if (rateLimitingService.isRateLimited(clientId)) {
-            log.debug("Token validation blocked by rate limiting for client: {}", clientId)
+        if (!rateLimitingService.allow(clientAddress.of(request), token)) {
             return HttpResponse
                 .status<ValidateTokenErrorResponse>(HttpStatus.TOO_MANY_REQUESTS)
                 .body(
@@ -47,9 +46,6 @@ open class ActivationResource(
                     ),
                 )
         }
-
-        // Record attempt
-        rateLimitingService.recordAttempt(clientId)
 
         // Validate token
         val user = activationTokenService.validateToken(token)
@@ -80,11 +76,8 @@ open class ActivationResource(
         @Valid @Body request: SetPasswordRequest,
         httpRequest: HttpRequest<*>,
     ): HttpResponse<*> {
-        val clientId = getClientIdentifier(httpRequest, request.token)
-
         // Check rate limiting
-        if (rateLimitingService.isRateLimited(clientId)) {
-            log.debug("Set password blocked by rate limiting for client: {}", clientId)
+        if (!rateLimitingService.allow(clientAddress.of(httpRequest), request.token)) {
             return HttpResponse
                 .status<SetPasswordErrorResponse>(HttpStatus.TOO_MANY_REQUESTS)
                 .body(
@@ -95,15 +88,10 @@ open class ActivationResource(
                 )
         }
 
-        // Record attempt
-        rateLimitingService.recordAttempt(clientId)
-
         // Set password
         val success = activationTokenService.setPasswordWithToken(request.token, request.password)
 
         return if (success) {
-            // Clear rate limiting on success
-            rateLimitingService.clearAttempts(clientId)
             log.trace("Set password endpoint returned success")
             HttpResponse.ok(SetPasswordSuccessResponse("Password set successfully"))
         } else {
@@ -116,15 +104,13 @@ open class ActivationResource(
             )
         }
     }
-
-    private fun getClientIdentifier(
-        request: HttpRequest<*>,
-        token: String,
-    ): String {
-        // Use token as part of the identifier to rate limit per token
-        return "activation:$token:${request.remoteAddress.address.hostAddress}"
-    }
 }
+
+@Serdeable
+@Introspected
+data class ValidateTokenRequest(
+    @field:NotBlank @field:Size(max = 255) val token: String,
+)
 
 @Serdeable
 @Introspected
@@ -145,9 +131,10 @@ data class ValidateTokenErrorResponse(
 @Introspected
 data class SetPasswordRequest(
     @field:NotBlank(message = "Token is required")
+    @field:Size(max = 255)
     val token: String,
     @field:NotBlank(message = "Password cannot be empty")
-    @field:Size(max = 50, message = "Password cannot exceed 50 characters")
+    @field:Size(min = 12, max = 50, message = "Password must contain 12 to 50 characters")
     val password: String,
 )
 

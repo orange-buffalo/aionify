@@ -104,7 +104,7 @@ export function EditUserPage() {
   };
 
   const getActivationUrl = (token: string) => {
-    return `${window.location.origin}/activate?token=${token}`;
+    return `${window.location.origin}/activate#token=${encodeURIComponent(token)}`;
   };
 
   const handleBack = () => {

@@ -1,7 +1,7 @@
 package io.orangebuffalo.aionify.domain
 
+import io.micronaut.security.authentication.Authentication
 import jakarta.inject.Singleton
-import java.security.Principal
 
 /**
  * Service for resolving the current authenticated user from a Principal.
@@ -10,30 +10,16 @@ import java.security.Principal
 class CurrentUserService(
     private val userRepository: UserRepository,
 ) {
-    private val log = org.slf4j.LoggerFactory.getLogger(CurrentUserService::class.java)
-
     /**
      * Resolves the current user from the provided principal.
      *
      * @param principal The security principal, may be null
      * @return UserWithId containing the user and their ID
-     * @throws UserNotAuthenticatedException if principal is null
-     * @throws UserNotFoundException if user is not found in database
+     * @throws UserNotAuthenticatedException if the principal or original account is missing
      */
-    fun resolveUser(principal: Principal?): UserWithId {
-        val userName = principal?.name
-        if (userName == null) {
-            log.debug("User resolution failed: user not authenticated")
-            throw UserNotAuthenticatedException()
-        }
-
-        val user = userRepository.findByUserName(userName).orElse(null)
-        if (user == null) {
-            log.debug("User resolution failed: user not found: {}", userName)
-            throw UserNotFoundException(userName)
-        }
-
-        val userId = requireNotNull(user.id) { "User must have an ID" }
-        return UserWithId(user = user, id = userId)
+    fun resolveUser(principal: Authentication?): UserWithId {
+        val id = (principal?.attributes?.get("userId") as? Number)?.toLong() ?: throw UserNotAuthenticatedException()
+        val user = userRepository.findById(id).orElseThrow { UserNotAuthenticatedException() }
+        return UserWithId(user, id, principal.attributes["sid"] as? String)
     }
 }

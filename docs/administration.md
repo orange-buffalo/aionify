@@ -67,7 +67,7 @@ After creating the user, you'll be redirected to the user's edit page where you'
 
 Example activation URL:
 ```
-https://aionify.example.com/activate?token=abc123xyz789...
+https://aionify.example.com/activate#token=abc123xyz789...
 ```
 
 ### 3. User Activation
@@ -154,6 +154,8 @@ Users can change their own passwords:
 3. Enter current password
 4. Enter and confirm new password
 5. Click **Change Password**
+
+New passwords must be 12–50 characters long. Changing or resetting a password signs out every browser session, including remembered devices. Named integration tokens are separate; review and revoke them if the account was compromised. Logging out normally signs out only that browser session.
 
 ### Password Reset by Admin
 

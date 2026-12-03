@@ -8,9 +8,13 @@ import io.micronaut.http.annotation.Body
 import io.micronaut.http.annotation.Controller
 import io.micronaut.http.annotation.Post
 import io.micronaut.http.cookie.Cookie
+import io.micronaut.scheduling.TaskExecutors
+import io.micronaut.scheduling.annotation.ExecuteOn
 import io.micronaut.security.annotation.Secured
+import io.micronaut.security.authentication.Authentication
 import io.micronaut.security.rules.SecurityRule
 import io.micronaut.serde.annotation.Serdeable
+import io.orangebuffalo.aionify.domain.UserWithId
 import io.swagger.v3.oas.annotations.Hidden
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
@@ -19,9 +23,13 @@ import java.security.Principal
 import java.time.Duration
 
 @Controller("/api-ui/auth")
+@ExecuteOn(TaskExecutors.BLOCKING)
 @Hidden
 open class AuthResource(
     private val authService: AuthService,
+    private val sessions: BrowserSessions,
+    private val loginThrottle: LoginThrottle,
+    private val clientAddress: ClientAddress,
     private val rememberMeService: RememberMeService,
     @Property(name = "aionify.auth.remember-me.cookie-name", defaultValue = "aionify_remember_me")
     private val rememberMeCookieName: String,
@@ -37,18 +45,28 @@ open class AuthResource(
     open fun login(
         @Valid @Body request: LoginRequest,
         httpRequest: HttpRequest<*>,
-    ): HttpResponse<*> =
-        try {
-            val response = authService.authenticate(request.userName, request.password)
+    ): HttpResponse<*> {
+        val success =
+            loginThrottle.reserve(request.userName, clientAddress.of(httpRequest))
+                ?: return HttpResponse
+                    .status<LoginErrorResponse>(io.micronaut.http.HttpStatus.TOO_MANY_REQUESTS)
+                    .header("Retry-After", "900")
+                    .body(LoginErrorResponse("Too many attempts. Please try again later.", "RATE_LIMIT_EXCEEDED"))
+        return try {
+            val (response, token) =
+                authService.login(
+                    request.userName,
+                    request.password,
+                    request.rememberMe,
+                    httpRequest.headers["User-Agent"],
+                )
+            success()
             log.trace("Login endpoint returned success for user: {}", request.userName)
 
             var httpResponse = HttpResponse.ok(response)
 
             // Handle remember me
-            if (request.rememberMe) {
-                val userAgent = httpRequest.headers.get("User-Agent")
-                val (token, _) = rememberMeService.generateToken(response.userId, userAgent)
-
+            if (token != null) {
                 val cookie =
                     Cookie
                         .of(rememberMeCookieName, token)
@@ -69,6 +87,7 @@ open class AuthResource(
                 .unauthorized<LoginErrorResponse>()
                 .body(LoginErrorResponse(e.message ?: "Authentication failed"))
         }
+    }
 
     @Post("/logout")
     @Secured(SecurityRule.IS_ANONYMOUS)
@@ -78,7 +97,8 @@ open class AuthResource(
     ): HttpResponse<*> {
         // Clear remember me cookie if present
         val rememberMeCookie = httpRequest.cookies.get(rememberMeCookieName)
-        var httpResponse = HttpResponse.ok<Unit>()
+        ((principal as? Authentication)?.attributes?.get("sid") as? String)?.let(sessions::revoke)
+        var httpResponse = HttpResponse.ok(mapOf("message" to "Logged out"))
 
         if (rememberMeCookie != null) {
             rememberMeService.invalidateToken(rememberMeCookie.value)
@@ -114,10 +134,9 @@ open class AuthResource(
 
         // Validate the remember me token
         val token = rememberMeCookie.value
-        val userAgent = httpRequest.headers.get("User-Agent")
-        val userId = rememberMeService.validateToken(token, userAgent)
+        val response = authService.autoLogin(token)
 
-        if (userId == null) {
+        if (response == null) {
             log.debug("Auto-login: invalid or expired remember me token")
             return HttpResponse
                 .unauthorized<LoginErrorResponse>()
@@ -125,8 +144,7 @@ open class AuthResource(
         }
 
         // Generate a JWT token for the user
-        val response = authService.authenticateById(userId)
-        log.info("Auto-login successful for user ID: {}", userId)
+        log.info("Auto-login successful for user ID: {}", response.userId)
         return HttpResponse.ok(response)
     }
 
@@ -134,18 +152,12 @@ open class AuthResource(
     @Secured(SecurityRule.IS_AUTHENTICATED)
     open fun changePassword(
         @Valid @Body request: ChangePasswordRequest,
-        principal: Principal?,
+        current: UserWithId,
     ): HttpResponse<*> {
-        val userName = principal?.name
-        if (userName == null) {
-            log.debug("Change password failed: user not authenticated")
-            return HttpResponse
-                .unauthorized<ChangePasswordErrorResponse>()
-                .body(ChangePasswordErrorResponse("User not authenticated", "USER_NOT_AUTHENTICATED"))
-        }
+        val userName = current.user.userName
 
         return try {
-            authService.changePassword(userName, request.currentPassword, request.newPassword)
+            authService.changePassword(current, request.currentPassword, request.newPassword)
             log.trace("Change password endpoint returned success for user: {}", userName)
             HttpResponse.ok(ChangePasswordSuccessResponse("Password changed successfully"))
         } catch (e: AuthenticationException) {
@@ -161,17 +173,11 @@ open class AuthResource(
 
     @Post("/refresh")
     @Secured(SecurityRule.IS_AUTHENTICATED)
-    open fun refresh(principal: Principal?): HttpResponse<*> {
-        val userName = principal?.name
-        if (userName == null) {
-            log.debug("Token refresh failed: user not authenticated")
-            return HttpResponse
-                .unauthorized<RefreshTokenErrorResponse>()
-                .body(RefreshTokenErrorResponse("User not authenticated", "USER_NOT_AUTHENTICATED"))
-        }
+    open fun refresh(current: UserWithId): HttpResponse<*> {
+        val userName = current.user.userName
 
         return try {
-            val response = authService.refreshToken(userName)
+            val response = authService.refreshToken(current)
             log.trace("Token refresh endpoint returned success for user: {}", userName)
             HttpResponse.ok(response)
         } catch (e: AuthenticationException) {
@@ -186,6 +192,7 @@ open class AuthResource(
 @Serdeable
 @Introspected
 data class LoginRequest(
+    @field:Size(max = 255)
     val userName: String,
     val password: String,
     val rememberMe: Boolean = false,
@@ -215,7 +222,7 @@ data class ChangePasswordRequest(
     @field:NotBlank(message = "Current password cannot be empty")
     val currentPassword: String,
     @field:NotBlank(message = "New password cannot be empty")
-    @field:Size(max = 50, message = "Password cannot exceed 50 characters")
+    @field:Size(min = 12, max = 50, message = "Password must contain 12 to 50 characters")
     val newPassword: String,
 )
 

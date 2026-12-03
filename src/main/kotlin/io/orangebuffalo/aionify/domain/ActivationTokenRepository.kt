@@ -13,6 +13,13 @@ interface ActivationTokenRepository : CrudRepository<ActivationToken, Long> {
 
     fun findByUserId(userId: Long): Optional<ActivationToken>
 
+    @Query("DELETE FROM activation_token WHERE token = :token AND user_id = :userId AND expires_at > :now")
+    fun consume(
+        token: String,
+        userId: Long,
+        now: Instant,
+    ): Int
+
     @Query("DELETE FROM activation_token WHERE expires_at < :now")
     fun deleteExpiredTokens(now: Instant): Int
 

@@ -5,7 +5,6 @@ import io.orangebuffalo.aionify.domain.RememberMeToken
 import io.orangebuffalo.aionify.domain.RememberMeTokenRepository
 import io.orangebuffalo.aionify.domain.TimeService
 import jakarta.inject.Singleton
-import org.mindrot.jbcrypt.BCrypt
 import org.slf4j.LoggerFactory
 import java.security.SecureRandom
 import java.time.Duration
@@ -17,13 +16,14 @@ import java.util.*
  * This service generates and validates secure remember me tokens that allow users
  * to stay logged in across browser sessions. Tokens are:
  * - Cryptographically random (256 bits)
- * - Hashed before storage (using BCrypt)
+ * - Hashed before storage (SHA-256)
  * - Time-limited (30 days by default, configurable)
- * - Tied to user agent for additional security
+ * - Bound to the browser session created at password login
  */
 @Singleton
 class RememberMeService(
     private val rememberMeTokenRepository: RememberMeTokenRepository,
+    private val sessions: BrowserSessions,
     private val timeService: TimeService,
     @Property(name = "aionify.auth.remember-me.expiration-days", defaultValue = "30")
     private val expirationDays: Int,
@@ -45,6 +45,7 @@ class RememberMeService(
     fun generateToken(
         userId: Long,
         userAgent: String?,
+        sessionId: String,
     ): Pair<String, RememberMeToken> {
         // Generate cryptographically secure random token
         val tokenBytes = ByteArray(TOKEN_LENGTH_BYTES)
@@ -60,6 +61,7 @@ class RememberMeService(
         val rememberMeToken =
             RememberMeToken(
                 userId = userId,
+                sessionId = sessionId,
                 tokenHash = tokenHash,
                 createdAt = now,
                 expiresAt = expiresAt,
@@ -82,7 +84,9 @@ class RememberMeService(
     fun validateToken(
         token: String,
         userAgent: String?,
-    ): Long? {
+    ): Long? = credential(token)?.userId
+
+    fun credential(token: String): RememberMeToken? {
         // Hash the token with SHA-256 for lookup
         val tokenHash = hashTokenForLookup(token)
 
@@ -99,14 +103,8 @@ class RememberMeService(
             return null
         }
 
-        // Optionally check user agent (disabled for now as it can be flaky across updates)
-        // if (rememberMeToken.userAgent != null && rememberMeToken.userAgent != userAgent?.take(500)) {
-        //     log.warn("Remember me token user agent mismatch for user ID: {}", rememberMeToken.userId)
-        //     return null
-        // }
-
         log.info("Remember me token validated for user ID: {}", rememberMeToken.userId)
-        return rememberMeToken.userId
+        return rememberMeToken
     }
 
     /**
@@ -116,6 +114,11 @@ class RememberMeService(
      */
     fun invalidateToken(token: String) {
         val tokenHash = hashTokenForLookup(token)
+        rememberMeTokenRepository
+            .findByTokenHash(tokenHash)
+            .orElse(null)
+            ?.sessionId
+            ?.let(sessions::revoke)
         val deleted = rememberMeTokenRepository.deleteByTokenHash(tokenHash)
         if (deleted > 0) {
             log.info("Invalidated remember me token")

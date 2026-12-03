@@ -59,7 +59,7 @@ open class UserResource(
         }
 
         userService.updateProfile(
-            userName = currentUser.user.userName,
+            id = currentUser.id,
             greeting = request.greeting,
             locale = locale,
         )
