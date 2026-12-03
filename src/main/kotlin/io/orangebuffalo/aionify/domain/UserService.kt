@@ -35,12 +35,12 @@ class UserService(
     }
 
     fun updateProfile(
-        userName: String,
+        id: Long,
         greeting: String,
         locale: java.util.Locale,
     ) {
-        log.info("Updating profile for user: {}, locale: {}", userName, locale)
-        userRepository.updateProfile(userName, greeting, locale.toLanguageTag())
+        log.info("Updating profile for user: {}, locale: {}", id, locale)
+        userRepository.updateProfile(id, greeting, locale.toLanguageTag())
     }
 
     /**

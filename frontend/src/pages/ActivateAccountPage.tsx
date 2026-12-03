@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -7,7 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FormMessage } from "@/components/ui/form-message";
 import { Eye, EyeOff, KeyRound } from "lucide-react";
-import { apiGet, apiPost } from "@/lib/api";
+import { apiPost } from "@/lib/api";
+import { translateErrorCode } from "@/lib/i18n";
 
 interface ValidateTokenResponse {
   valid: boolean;
@@ -22,8 +23,11 @@ interface SetPasswordResponse {
 export function ActivateAccountPage() {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const [searchParams] = useSearchParams();
-  const token = searchParams.get("token");
+  const [token] = useState(
+    () =>
+      new URLSearchParams(window.location.hash.slice(1)).get("token") ??
+      new URLSearchParams(window.location.search).get("token")
+  );
 
   const [isValidating, setIsValidating] = useState(true);
   const [isValid, setIsValid] = useState(false);
@@ -46,11 +50,10 @@ export function ActivateAccountPage() {
     }
 
     // Validate the token on page load
+    window.history.replaceState(window.history.state, "", window.location.pathname);
     const validateToken = async () => {
       try {
-        const data = await apiGet<ValidateTokenResponse>(
-          `/api-ui/activation/validate?token=${encodeURIComponent(token)}`
-        );
+        const data = await apiPost<ValidateTokenResponse>("/api-ui/activation/validate", { token });
 
         if (data.valid) {
           setIsValid(true);
@@ -60,7 +63,9 @@ export function ActivateAccountPage() {
           setValidationError(t("activation.invalidToken"));
         }
       } catch (err) {
-        setValidationError(err instanceof Error ? err.message : t("common.error"));
+        setValidationError(
+          err instanceof Error && "errorCode" in err ? translateErrorCode(String(err.errorCode)) : t("common.error")
+        );
       } finally {
         setIsValidating(false);
       }
@@ -86,6 +91,10 @@ export function ActivateAccountPage() {
       setError(t("validation.passwordsDoNotMatch"));
       return;
     }
+    if (password.length < 12) {
+      setError(t("validation.passwordTooShort"));
+      return;
+    }
 
     setLoading(true);
 
@@ -99,7 +108,9 @@ export function ActivateAccountPage() {
       sessionStorage.setItem("activationSuccess", "true");
       navigate("/login");
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("common.error"));
+      setError(
+        err instanceof Error && "errorCode" in err ? translateErrorCode(String(err.errorCode)) : t("common.error")
+      );
     } finally {
       setLoading(false);
     }

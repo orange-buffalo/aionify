@@ -18,6 +18,13 @@ import java.time.Duration
  */
 @MicronautTest(transactional = false)
 class RememberMeServiceTest {
+    @Inject lateinit var sessions: BrowserSessions
+
+    private fun issue(
+        userId: Long,
+        agent: String?,
+    ) = testDatabaseSupport.inTransaction { rememberMeService.generateToken(userId, agent, sessions.create(userId)) }
+
     @Inject
     lateinit var rememberMeService: RememberMeService
 
@@ -55,7 +62,7 @@ class RememberMeServiceTest {
         val userAgent = "Mozilla/5.0 Test Browser"
 
         // When
-        val (token, savedToken) = rememberMeService.generateToken(userId, userAgent)
+        val (token, savedToken) = issue(userId, userAgent)
 
         // Then
         assertNotNull(token, "Token should not be null")
@@ -77,8 +84,8 @@ class RememberMeServiceTest {
         val userId = requireNotNull(testUser.id) { "User must have an ID" }
 
         // When
-        val (token1, _) = rememberMeService.generateToken(userId, "Agent1")
-        val (token2, _) = rememberMeService.generateToken(userId, "Agent2")
+        val (token1, _) = issue(userId, "Agent1")
+        val (token2, _) = issue(userId, "Agent2")
 
         // Then
         assertNotEquals(token1, token2, "Each generated token should be unique")
@@ -91,7 +98,7 @@ class RememberMeServiceTest {
         val now = timeService.now()
 
         // When
-        val (_, savedToken) = rememberMeService.generateToken(userId, null)
+        val (_, savedToken) = issue(userId, null)
 
         // Then
         val expectedExpiration = now.plus(Duration.ofDays(30))
@@ -103,7 +110,7 @@ class RememberMeServiceTest {
         // Given
         val userId = requireNotNull(testUser.id) { "User must have an ID" }
         val userAgent = "Test Browser"
-        val (token, _) = rememberMeService.generateToken(userId, userAgent)
+        val (token, _) = issue(userId, userAgent)
 
         // When
         val validatedUserId = rememberMeService.validateToken(token, userAgent)
@@ -129,7 +136,7 @@ class RememberMeServiceTest {
     fun `should reject expired token and delete it`() {
         // Given
         val userId = requireNotNull(testUser.id) { "User must have an ID" }
-        val (token, savedToken) = rememberMeService.generateToken(userId, "Test Browser")
+        val (token, savedToken) = issue(userId, "Test Browser")
 
         // Manually expire the token
         val expiredToken = savedToken.copy(expiresAt = timeService.now().minusSeconds(1))
@@ -150,7 +157,7 @@ class RememberMeServiceTest {
     fun `should invalidate specific token`() {
         // Given
         val userId = requireNotNull(testUser.id) { "User must have an ID" }
-        val (token, savedToken) = rememberMeService.generateToken(userId, "Test Browser")
+        val (token, savedToken) = issue(userId, "Test Browser")
 
         // When
         rememberMeService.invalidateToken(token)
@@ -168,9 +175,9 @@ class RememberMeServiceTest {
     fun `should invalidate all tokens for user`() {
         // Given
         val userId = requireNotNull(testUser.id) { "User must have an ID" }
-        val (token1, _) = rememberMeService.generateToken(userId, "Browser1")
-        val (token2, _) = rememberMeService.generateToken(userId, "Browser2")
-        val (token3, _) = rememberMeService.generateToken(userId, "Browser3")
+        val (token1, _) = issue(userId, "Browser1")
+        val (token2, _) = issue(userId, "Browser2")
+        val (token3, _) = issue(userId, "Browser3")
 
         // Verify all tokens exist
         assertEquals(3, rememberMeTokenRepository.count(), "All tokens should exist")
@@ -194,13 +201,14 @@ class RememberMeServiceTest {
         val now = timeService.now()
 
         // Create valid token
-        val (validToken, _) = rememberMeService.generateToken(userId, "Valid")
+        val (validToken, validCredential) = issue(userId, "Valid")
 
         // Create expired tokens manually
         val expiredToken1 =
             RememberMeToken(
                 userId = userId,
                 tokenHash = "expired1",
+                sessionId = validCredential.sessionId,
                 createdAt = now.minus(Duration.ofDays(31)),
                 expiresAt = now.minus(Duration.ofDays(1)),
                 userAgent = "Expired1",
@@ -209,6 +217,7 @@ class RememberMeServiceTest {
             RememberMeToken(
                 userId = userId,
                 tokenHash = "expired2",
+                sessionId = validCredential.sessionId,
                 createdAt = now.minus(Duration.ofDays(32)),
                 expiresAt = now.minus(Duration.ofDays(2)),
                 userAgent = "Expired2",
@@ -238,7 +247,7 @@ class RememberMeServiceTest {
         val longUserAgent = "A".repeat(600) // Longer than 500 character limit
 
         // When
-        val (_, savedToken) = rememberMeService.generateToken(userId, longUserAgent)
+        val (_, savedToken) = issue(userId, longUserAgent)
 
         // Then
         assertNotNull(savedToken.userAgent, "User agent should be stored")
@@ -251,7 +260,7 @@ class RememberMeServiceTest {
         val userId = requireNotNull(testUser.id) { "User must have an ID" }
 
         // When
-        val (token, savedToken) = rememberMeService.generateToken(userId, null)
+        val (token, savedToken) = issue(userId, null)
 
         // Then
         assertNull(savedToken.userAgent, "User agent should be null")

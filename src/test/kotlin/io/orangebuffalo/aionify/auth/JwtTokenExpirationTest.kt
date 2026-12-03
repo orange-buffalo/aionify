@@ -2,6 +2,7 @@ package io.orangebuffalo.aionify.auth
 
 import com.nimbusds.jwt.SignedJWT
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest
+import io.orangebuffalo.aionify.TestAuthSupport
 import io.orangebuffalo.aionify.TestDatabaseSupport
 import io.orangebuffalo.aionify.domain.User
 import jakarta.inject.Inject
@@ -18,7 +19,7 @@ import java.util.Date
 @MicronautTest(transactional = false)
 class JwtTokenExpirationTest {
     @Inject
-    lateinit var jwtTokenService: JwtTokenService
+    lateinit var auth: TestAuthSupport
 
     @Inject
     lateinit var testDatabaseSupport: TestDatabaseSupport
@@ -42,13 +43,7 @@ class JwtTokenExpirationTest {
             ),
         )
 
-    private fun generateTokenForUser(user: User): String =
-        jwtTokenService.generateToken(
-            userName = user.userName,
-            userId = requireNotNull(user.id),
-            isAdmin = user.isAdmin,
-            greeting = user.greeting,
-        )
+    private fun generateTokenForUser(user: User): String = auth.generateToken(user)
 
     @Test
     fun `generated token should have expiration claim`() {

@@ -38,8 +38,8 @@ class OpenApiConfiguration {
                         ## Rate Limiting
                         
                         To protect against brute force attacks, the API implements rate limiting:
-                        - After 10 consecutive failed authentication attempts from the same IP address, 
-                          that IP will be blocked for 10 minutes
+                        - Each client address has a budget of 10 authentication attempts per 10-minute window.
+                          Failed and in-flight checks count; requests are rejected when the budget is exhausted.
                         - Successful authentication clears the failed attempt counter
                         - HTTP 429 (Too Many Requests) is returned when an IP is blocked
                         """.trimIndent(),

@@ -158,10 +158,16 @@ Do not override Aionify's `Cache-Control` response headers. HTML responses use `
 
 Note about Server-Sent Events (SSE): Aionify uses SSE to deliver realtime updates (event streams are exposed at `/api-ui/time-log-entries/events` for the web UI and at `/api/time-log-entries/events` for integrations). When you front the application with nginx (or other proxies), you must keep SSE connections open and disable buffering so events are delivered immediately. The nginx snippet below shows the required proxy settings (HTTP/1.1, no buffering, and an increased read timeout). If you use a different proxy, apply equivalent settings for SSE support.
 
-Example nginx configuration:
+**Authentication and proxy configuration:** Set `AIONIFY_TRUSTED_PROXIES` to the comma-separated literal IP addresses of your reverse proxies as seen by the app (for example, `127.0.0.1`). Only these peers may supply `X-Real-IP`. Overwrite it with `$remote_addr` on every proxied route and restrict direct access to the app. Without this setting, limits use the socket peer, so clients behind a proxy share its budget. Do not log query strings, request bodies, bearer tokens, or cookies; this also protects older activation links and SSE tickets.
+
+Password login allows five failed attempts per username or 30 per client address in a 15-minute window. Further requests receive HTTP 429 and `Retry-After`. Limits are local to each process; use a shared edge limit for multiple replicas. Browser sessions are stored in PostgreSQL and have an absolute 30-day lifetime by default. **Upgrading to migration V17 signs out existing browser sessions and remembered devices**; named API tokens remain valid.
+
+Example nginx configuration (define the log format in the `http` context):
 
 ```nginx
+log_format aionify '$remote_addr $request_method $uri $status';
 server {
+    access_log /var/log/nginx/aionify.access.log aionify;
     listen 443 ssl http2;
     server_name aionify.example.com;
 
@@ -173,6 +179,7 @@ server {
         proxy_pass http://localhost:8080;
         
         proxy_set_header Connection '';
+        proxy_set_header X-Real-IP $remote_addr;
         proxy_http_version 1.1;
         chunked_transfer_encoding off;
         proxy_buffering off;

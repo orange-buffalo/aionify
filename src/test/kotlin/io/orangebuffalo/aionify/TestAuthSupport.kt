@@ -1,5 +1,6 @@
 package io.orangebuffalo.aionify
 
+import io.orangebuffalo.aionify.auth.BrowserSessions
 import io.orangebuffalo.aionify.auth.JwtTokenService
 import io.orangebuffalo.aionify.domain.User
 import jakarta.inject.Singleton
@@ -11,6 +12,8 @@ import jakarta.inject.Singleton
 @Singleton
 class TestAuthSupport(
     private val jwtTokenService: JwtTokenService,
+    private val sessions: BrowserSessions,
+    private val db: TestDatabaseSupport,
 ) {
     companion object {
         private const val ONE_HOUR_SECONDS = 3600L
@@ -29,6 +32,7 @@ class TestAuthSupport(
             userId = userId,
             isAdmin = user.isAdmin,
             greeting = user.greeting,
+            sessionId = db.inTransaction { sessions.create(userId) },
         )
     }
 
@@ -68,6 +72,7 @@ class TestAuthSupport(
             isAdmin = user.isAdmin,
             greeting = user.greeting,
             expirationSeconds = expiredTime,
+            sessionId = db.inTransaction { sessions.create(userId) },
         )
     }
 }

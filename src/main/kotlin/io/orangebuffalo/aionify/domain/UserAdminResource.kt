@@ -196,16 +196,7 @@ open class UserAdminResource(
             }
 
             // Update the user with new username using Micronaut Data's update
-            userRepository.update(
-                User(
-                    id = user.id,
-                    userName = request.userName,
-                    passwordHash = user.passwordHash,
-                    greeting = user.greeting,
-                    isAdmin = user.isAdmin,
-                    localeTag = user.localeTag,
-                ),
-            )
+            userRepository.rename(id, request.userName)
 
             log.info("User updated: {}, new username: {}", id, request.userName)
         }

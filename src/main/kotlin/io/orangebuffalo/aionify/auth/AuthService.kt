@@ -1,126 +1,83 @@
 package io.orangebuffalo.aionify.auth
 
+import io.orangebuffalo.aionify.domain.User
 import io.orangebuffalo.aionify.domain.UserRepository
+import io.orangebuffalo.aionify.domain.UserWithId
 import jakarta.inject.Singleton
+import jakarta.transaction.Transactional
 import org.mindrot.jbcrypt.BCrypt
-import org.slf4j.LoggerFactory
 
 @Singleton
-class AuthService(
-    private val userRepository: UserRepository,
-    private val jwtTokenService: JwtTokenService,
+open class AuthService(
+    private val users: UserRepository,
+    private val jwt: JwtTokenService,
+    private val sessions: BrowserSessions,
+    private val rememberMe: RememberMeService,
 ) {
-    private val log = LoggerFactory.getLogger(AuthService::class.java)
+    private val dummyHash = BCrypt.hashpw("unused", BCrypt.gensalt())
+
+    @Transactional
+    open fun login(
+        userName: String,
+        password: String,
+        remember: Boolean,
+        agent: String?,
+    ): Pair<LoginResponse, String?> {
+        // Serialize credential verification and issuance with password replacement.
+        val user = users.lockForLogin(userName).orElse(null)
+        if (!BCrypt.checkpw(password, user?.passwordHash ?: dummyHash) || user == null) {
+            throw AuthenticationException("Invalid username or password")
+        }
+        val id = requireNotNull(user.id)
+        val sid = sessions.create(id)
+        val cookie = if (remember) rememberMe.generateToken(id, agent, sid).first else null
+        return response(user, sid) to cookie
+    }
 
     fun authenticate(
         userName: String,
         password: String,
-    ): LoginResponse {
-        log.debug("Attempting authentication for user: {}", userName)
+    ): LoginResponse = login(userName, password, false, null).first
 
-        val user = userRepository.findByUserName(userName).orElse(null)
-        if (user == null) {
-            log.debug("Authentication failed: user not found: {}", userName)
-            throw AuthenticationException("Invalid username or password")
-        }
-
-        if (!BCrypt.checkpw(password, user.passwordHash)) {
-            log.debug("Authentication failed: invalid password for user: {}", userName)
-            throw AuthenticationException("Invalid username or password")
-        }
-
-        log.info("User authenticated successfully: {}", userName)
-
-        val token =
-            jwtTokenService.generateToken(
-                userName = user.userName,
-                userId = requireNotNull(user.id) { "User must have an ID" },
-                isAdmin = user.isAdmin,
-                greeting = user.greeting,
-            )
-
-        return LoginResponse(
-            token = token,
-            userName = user.userName,
-            greeting = user.greeting,
-            admin = user.isAdmin,
-            languageCode = user.languageCode,
-            userId = requireNotNull(user.id) { "User must have an ID" },
-        )
-    }
-
-    fun changePassword(
-        userName: String,
+    @Transactional
+    open fun changePassword(
+        current: UserWithId,
         currentPassword: String,
         newPassword: String,
     ) {
-        log.debug("Attempting to change password for user: {}", userName)
-
-        val user = userRepository.findByUserName(userName).orElse(null)
-        if (user == null) {
-            log.debug("Password change failed: user not found: {}", userName)
-            throw AuthenticationException("User not found")
-        }
-
-        if (!BCrypt.checkpw(currentPassword, user.passwordHash)) {
-            log.debug("Password change failed: incorrect current password for user: {}", userName)
+        if (!BCrypt.checkpw(currentPassword, current.user.passwordHash)) throw AuthenticationException("Current password is incorrect")
+        if (users.replacePassword(current.id, current.user.passwordHash, BCrypt.hashpw(newPassword, BCrypt.gensalt())) != 1) {
             throw AuthenticationException("Current password is incorrect")
         }
-
-        val newPasswordHash = BCrypt.hashpw(newPassword, BCrypt.gensalt())
-        userRepository.updatePasswordHash(userName, newPasswordHash)
-
-        log.info("Password changed successfully for user: {}", userName)
+        sessions.revokeAll(current.id)
     }
 
-    fun refreshToken(userName: String): RefreshTokenResponse {
-        log.debug("Attempting to refresh token for user: {}", userName)
-
-        val user = userRepository.findByUserName(userName).orElse(null)
-        if (user == null) {
-            log.debug("Token refresh failed: user not found: {}", userName)
-            throw AuthenticationException("User not found")
-        }
-
-        log.info("Token refreshed successfully for user: {}", userName)
-
-        val token =
-            jwtTokenService.generateToken(
-                userName = user.userName,
-                userId = requireNotNull(user.id) { "User must have an ID" },
-                isAdmin = user.isAdmin,
-                greeting = user.greeting,
-            )
-
-        return RefreshTokenResponse(token = token)
+    fun refreshToken(current: UserWithId): RefreshTokenResponse {
+        val sid = current.sessionId ?: throw AuthenticationException("Invalid session")
+        if (!sessions.active(sid, current.id, current.user.isAdmin)) throw AuthenticationException("Invalid session")
+        return RefreshTokenResponse(response(current.user, sid).token)
     }
 
-    fun authenticateById(userId: Long): LoginResponse {
-        log.debug("Attempting authentication by user ID: {}", userId)
+    fun autoLogin(cookie: String): LoginResponse? {
+        val credential = rememberMe.credential(cookie) ?: return null
+        val sid = credential.sessionId
+        val user = users.findById(credential.userId).orElse(null) ?: return null
+        if (!sessions.active(sid, credential.userId, user.isAdmin)) return null
+        return response(user, sid)
+    }
 
-        val user = userRepository.findById(userId).orElse(null)
-        if (user == null) {
-            log.debug("Authentication failed: user ID not found: {}", userId)
-            throw AuthenticationException("User not found")
-        }
-
-        log.info("User authenticated successfully by ID: {}", user.userName)
-
-        val token =
-            jwtTokenService.generateToken(
-                userName = user.userName,
-                userId = requireNotNull(user.id) { "User must have an ID" },
-                isAdmin = user.isAdmin,
-                greeting = user.greeting,
-            )
-
+    private fun response(
+        user: User,
+        sid: String,
+    ): LoginResponse {
+        val id = requireNotNull(user.id)
         return LoginResponse(
-            token = token,
-            userName = user.userName,
-            greeting = user.greeting,
-            admin = user.isAdmin,
-            languageCode = user.languageCode,
-            userId = requireNotNull(user.id) { "User must have an ID" },
+            jwt.generateToken(user.userName, id, user.isAdmin, user.greeting, sid),
+            user.userName,
+            user.greeting,
+            user.isAdmin,
+            user.languageCode,
+            id,
         )
     }
 }

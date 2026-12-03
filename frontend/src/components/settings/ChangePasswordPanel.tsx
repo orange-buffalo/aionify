@@ -50,6 +50,12 @@ export function ChangePasswordPanel() {
       });
       return;
     }
+    if (newPassword.length < 12) {
+      await executeApiCall(async () => {
+        throw new Error(t("validation.passwordTooShort"));
+      });
+      return;
+    }
 
     await executeApiCall(async () => {
       await apiPost<ChangePasswordResponse>("/api-ui/auth/change-password", {

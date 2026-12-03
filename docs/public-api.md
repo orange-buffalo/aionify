@@ -47,8 +47,9 @@ curl -H "Authorization: Bearer YOUR_API_TOKEN" \
 
 To protect against brute force attacks, the API implements rate limiting:
 
-- **10 failed authentication attempts** from the same IP address will result in a **10-minute block**
+- Each client address has a budget of **10 authentication attempts per 10-minute window**. Failed attempts consume the budget; in-flight checks also count. Once exhausted, requests are rejected until the window expires.
 - Successful authentication clears the failed attempt counter
+- Behind a reverse proxy, configure [trusted proxy addresses](deployment.md#reverse-proxy) so unrelated clients do not share the proxy's budget.
 - When an IP is blocked, the API returns HTTP **429 (Too Many Requests)**
 
 ## API Endpoints

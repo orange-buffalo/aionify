@@ -10,26 +10,42 @@ import java.util.Optional
 interface UserRepository : CrudRepository<User, Long> {
     fun findByUserName(userName: String): Optional<User>
 
+    @Query("SELECT * FROM app_user WHERE user_name = :userName FOR UPDATE")
+    fun lockForLogin(userName: String): Optional<User>
+
+    @Query("UPDATE app_user SET user_name = :name WHERE id = :id")
+    fun rename(
+        id: Long,
+        name: String,
+    ): Int
+
+    @Query("UPDATE app_user SET password_hash = :newHash WHERE id = :id AND password_hash = :oldHash")
+    fun replacePassword(
+        id: Long,
+        oldHash: String,
+        newHash: String,
+    ): Int
+
     @Query("SELECT EXISTS(SELECT 1 FROM app_user WHERE is_admin = true)")
     fun existsAdmin(): Boolean
 
     @Query(
         """UPDATE app_user 
            SET password_hash = :passwordHash 
-           WHERE user_name = :userName""",
+           WHERE id = :id""",
     )
     fun updatePasswordHash(
-        userName: String,
+        id: Long,
         passwordHash: String,
     ): Int
 
     @Query(
         """UPDATE app_user 
            SET greeting = :greeting, locale = :localeTag 
-           WHERE user_name = :userName""",
+           WHERE id = :id""",
     )
     fun updateProfile(
-        userName: String,
+        id: Long,
         greeting: String,
         localeTag: String,
     ): Int

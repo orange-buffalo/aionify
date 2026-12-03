@@ -21,4 +21,5 @@ data class RememberMeToken(
     val expiresAt: Instant,
     @field:MappedProperty("user_agent")
     val userAgent: String?,
+    val sessionId: String,
 )

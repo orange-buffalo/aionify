@@ -2,6 +2,7 @@ package io.orangebuffalo.aionify
 
 import com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest
+import io.orangebuffalo.aionify.auth.BrowserSessions
 import io.orangebuffalo.aionify.auth.JwtTokenService
 import io.orangebuffalo.aionify.domain.User
 import jakarta.inject.Inject
@@ -14,6 +15,8 @@ import org.junit.jupiter.api.Test
  */
 @MicronautTest(transactional = false)
 class TokenRefreshPlaywrightTest : PlaywrightTestBase() {
+    @Inject lateinit var sessions: BrowserSessions
+
     @Inject
     lateinit var testAuthSupport: TestAuthSupport
 
@@ -45,6 +48,7 @@ class TokenRefreshPlaywrightTest : PlaywrightTestBase() {
                     isAdmin = regularUser.isAdmin,
                     greeting = regularUser.greeting,
                     expirationSeconds = expirationTime,
+                    sessionId = sessions.create(userId),
                 )
             }
 
@@ -109,6 +113,7 @@ class TokenRefreshPlaywrightTest : PlaywrightTestBase() {
                     isAdmin = regularUser.isAdmin,
                     greeting = regularUser.greeting,
                     expirationSeconds = expirationTime,
+                    sessionId = sessions.create(userId),
                 )
             }
 

@@ -15,11 +15,13 @@ import io.micronaut.security.annotation.Secured
 import io.micronaut.security.rules.SecurityRule
 import io.micronaut.serde.annotation.Serdeable
 import io.orangebuffalo.aionify.auth.AuthenticationHelper
+import io.orangebuffalo.aionify.auth.BrowserSessions
 import io.swagger.v3.oas.annotations.Hidden
 import jakarta.inject.Singleton
 import org.reactivestreams.Publisher
 import org.slf4j.LoggerFactory
 import reactor.core.publisher.Flux
+import reactor.core.scheduler.Schedulers
 
 /**
  * Server-Sent Events (SSE) endpoint for real-time time log entry updates.
@@ -34,6 +36,7 @@ import reactor.core.publisher.Flux
 class TimeLogEntryEventResource(
     private val eventService: TimeLogEntryEventService,
     private val sseTokenService: SseTokenService,
+    private val sessions: BrowserSessions,
 ) {
     private val log = LoggerFactory.getLogger(TimeLogEntryEventResource::class.java)
 
@@ -50,7 +53,7 @@ class TimeLogEntryEventResource(
      */
     @Post("/sse-token")
     fun generateSseToken(currentUser: UserWithId): SseTokenResponse {
-        val token = sseTokenService.generateToken(currentUser.id)
+        val token = sseTokenService.generateToken(currentUser.id, currentUser.sessionId ?: throw UserNotAuthenticatedException())
         log.debug("Generated SSE token for user {}", currentUser.id)
         return SseTokenResponse(token)
     }
@@ -59,15 +62,13 @@ class TimeLogEntryEventResource(
      * SSE endpoint that streams time log entry events to the authenticated user.
      * Keeps connection alive with periodic heartbeat events.
      *
-     * Note: This endpoint uses custom authentication via SseTokenFilter and is marked
-     * as IS_ANONYMOUS to prevent Micronaut Security from interfering with the SSE stream.
-     * The UserWithId parameter is populated by CurrentUserArgumentBinder which reads
-     * the authentication from request attributes set by SseTokenFilter.
+     * Recheck the issuing session before delivering each change or heartbeat.
      */
     @Get(uri = "/events", produces = [MediaType.TEXT_EVENT_STREAM])
-    @Secured(SecurityRule.IS_ANONYMOUS)
+    @Secured(SecurityRule.IS_AUTHENTICATED)
     fun streamEvents(currentUser: UserWithId): Flux<Event<*>> {
         val userId = currentUser.id
+        val sid = currentUser.sessionId ?: throw UserNotAuthenticatedException()
         log.debug("User {} subscribing to time log entry events", userId)
 
         val eventFlux =
@@ -91,7 +92,10 @@ class TimeLogEntryEventResource(
         val heartbeatFlux = if (heartbeatEnabled) SseHeartbeat.flux() else Flux.empty()
 
         // Merge event stream with heartbeat
-        return Flux.merge<Event<*>>(eventFlux, heartbeatFlux)
+        return Flux
+            .merge<Event<*>>(eventFlux, heartbeatFlux)
+            .publishOn(Schedulers.boundedElastic())
+            .takeWhile { sessions.active(sid, userId, currentUser.user.isAdmin) }
     }
 }
 
@@ -116,6 +120,7 @@ data class SseTokenResponse(
 class SseTokenFilter(
     private val sseTokenService: SseTokenService,
     private val userRepository: UserRepository,
+    private val sessions: BrowserSessions,
 ) : HttpServerFilter,
     io.micronaut.core.order.Ordered {
     private val log = LoggerFactory.getLogger(SseTokenFilter::class.java)
@@ -131,15 +136,16 @@ class SseTokenFilter(
 
         return if (tokenParam.isPresent) {
             val token = tokenParam.get()
-            val userId = sseTokenService.validateToken(token)
+            val ticket = sseTokenService.validateToken(token)
 
-            if (userId != null) {
+            if (ticket != null) {
+                val userId = ticket.userId
                 // Token is valid - fetch user and create authentication
                 val user = userRepository.findById(userId).orElse(null)
 
-                if (user != null) {
+                if (user != null && sessions.active(ticket.sessionId, userId, user.isAdmin)) {
                     log.trace("SSE token validated for user {}", userId)
-                    chain.proceed(AuthenticationHelper.setAuthentication(request, user))
+                    chain.proceed(AuthenticationHelper.setAuthentication(request, user, ticket.sessionId))
                 } else {
                     log.debug("User {} not found for valid SSE token", userId)
                     chain.proceed(request)

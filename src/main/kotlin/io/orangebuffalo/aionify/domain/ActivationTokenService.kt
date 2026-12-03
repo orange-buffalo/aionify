@@ -1,6 +1,8 @@
 package io.orangebuffalo.aionify.domain
 
+import io.orangebuffalo.aionify.auth.BrowserSessions
 import jakarta.inject.Singleton
+import jakarta.transaction.Transactional
 import org.mindrot.jbcrypt.BCrypt
 import org.slf4j.LoggerFactory
 import java.security.SecureRandom
@@ -8,9 +10,10 @@ import java.time.temporal.ChronoUnit
 import java.util.Base64
 
 @Singleton
-class ActivationTokenService(
+open class ActivationTokenService(
     private val activationTokenRepository: ActivationTokenRepository,
     private val userRepository: UserRepository,
+    private val sessions: BrowserSessions,
     private val timeService: TimeService,
 ) {
     private val log = LoggerFactory.getLogger(ActivationTokenService::class.java)
@@ -88,7 +91,8 @@ class ActivationTokenService(
      * Sets the password for a user using an activation token.
      * Returns true if successful, false if token is invalid or expired.
      */
-    fun setPasswordWithToken(
+    @Transactional
+    open fun setPasswordWithToken(
         token: String,
         newPassword: String,
     ): Boolean {
@@ -100,27 +104,13 @@ class ActivationTokenService(
             return false
         }
 
-        // Check if token is expired
-        if (activationToken.expiresAt.isBefore(timeService.now())) {
-            log.debug("Set password failed: token expired for user: {}", activationToken.userId)
-            return false
-        }
-
-        // Get the user
-        val user = userRepository.findById(activationToken.userId).orElse(null)
-        if (user == null) {
-            log.debug("Set password failed: user not found for token")
-            return false
-        }
-
-        // Update password
+        // Concurrent redemptions serialize on the exact token row. A losing request writes nothing.
+        if (activationTokenRepository.consume(token, activationToken.userId, timeService.now()) != 1) return false
         val newPasswordHash = BCrypt.hashpw(newPassword, BCrypt.gensalt())
-        userRepository.updatePasswordHash(user.userName, newPasswordHash)
+        userRepository.updatePasswordHash(activationToken.userId, newPasswordHash)
+        sessions.revokeAll(activationToken.userId)
 
-        // Delete the used token
-        activationTokenRepository.deleteByUserId(activationToken.userId)
-
-        log.info("Password set successfully for user: {} using activation token", user.userName)
+        log.info("Password set successfully for user ID: {} using activation token", activationToken.userId)
 
         return true
     }

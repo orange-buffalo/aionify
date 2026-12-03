@@ -102,6 +102,7 @@ Manage users, create accounts, and handle activation tokens.
 
 - **User Onboarding**
   - Secure activation token system (10-day expiration)
+  - Password sign-in throttled by account and client address; logout and password recovery revoke browser sessions
   - Regenerate activation tokens for users
   - Password reset via token regeneration
   - Automatic default admin user creation on first startup

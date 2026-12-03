@@ -35,8 +35,12 @@ micronaut:
         access:
           - isAuthenticated()
       - pattern: /api/schema
+        http-method: GET
         access:
           - isAnonymous()
+      - pattern: /api/**
+        access:
+          - integration
       - pattern: /**
         access:
           - isAnonymous()
@@ -65,6 +69,7 @@ jackson:
 
 aionify:
   auth:
+    trusted-proxies: ${AIONIFY_TRUSTED_PROXIES:}
     remember-me:
       cookie-name: aionify_remember_me
       expiration-days: 30

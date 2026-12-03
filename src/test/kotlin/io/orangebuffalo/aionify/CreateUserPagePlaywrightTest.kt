@@ -111,7 +111,7 @@ class CreateUserPagePlaywrightTest : PlaywrightTestBase() {
         assertThat(activationUrl).isVisible()
         // Just verify it has a value and contains activation link pattern
         val urlValue = activationUrl.inputValue()
-        assert(urlValue.contains("/activate?token=")) { "Activation URL should contain '/activate?token=', but was: $urlValue" }
+        assert(urlValue.contains("/activate#token=")) { "Activation URL should contain '/activate#token=', but was: $urlValue" }
 
         // Verify user was created in database
         val createdUser = userRepository.findByUserName("newuser")

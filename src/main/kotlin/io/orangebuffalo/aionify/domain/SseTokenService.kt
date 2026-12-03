@@ -38,7 +38,10 @@ class SseTokenService(
      * Generates a new short-lived token for the given user.
      * The token expires after 30 seconds.
      */
-    fun generateToken(userId: Long): String {
+    fun generateToken(
+        userId: Long,
+        sessionId: String,
+    ): String {
         // Clean up expired tokens periodically
         cleanupExpiredTokens()
 
@@ -48,7 +51,7 @@ class SseTokenService(
         val token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes)
 
         val expiresAt = timeService.now().plusSeconds(tokenTtlSeconds)
-        tokens[token] = SseTokenData(userId, expiresAt)
+        tokens[token] = SseTokenData(userId, sessionId, expiresAt)
 
         log.debug("Generated SSE token for user {} (expires at {})", userId, expiresAt)
         return token
@@ -58,7 +61,7 @@ class SseTokenService(
      * Validates a token and returns the associated user ID.
      * Returns null if the token is invalid or expired.
      */
-    fun validateToken(token: String): Long? {
+    fun validateToken(token: String): SseTokenData? {
         val tokenData = tokens[token] ?: return null
 
         if (timeService.now().isAfter(tokenData.expiresAt)) {
@@ -68,7 +71,7 @@ class SseTokenService(
         }
 
         log.debug("SSE token validated for user {}", tokenData.userId)
-        return tokenData.userId
+        return tokenData
     }
 
     /**
@@ -92,8 +95,9 @@ class SseTokenService(
     /**
      * Data associated with an SSE token.
      */
-    private data class SseTokenData(
+    data class SseTokenData(
         val userId: Long,
+        val sessionId: String,
         val expiresAt: Instant,
     )
 }
