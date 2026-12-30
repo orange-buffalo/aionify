@@ -110,7 +110,8 @@ dependencies {
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(25)
+        languageVersion = JavaLanguageVersion.of(Runtime.version().feature())
+        vendor = JvmVendorSpec.ADOPTIUM
     }
 }
 
@@ -200,11 +201,11 @@ tasks.named("check") {
 // Frontend build tasks using Bun
 tasks.register<Exec>("bunInstall") {
     workingDir = file("frontend")
-    commandLine("bun", "install")
+    commandLine("bun", "install", "--frozen-lockfile")
 
     // Define inputs and outputs for incremental build support
     inputs
-        .files("frontend/package.json", "frontend/bun.lock")
+        .files("frontend/package.json", "frontend/bun.lock", "frontend/bunfig.toml")
         .withPropertyName("packageFiles")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 

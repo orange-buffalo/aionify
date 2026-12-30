@@ -116,7 +116,7 @@ Manage users, create accounts, and handle activation tokens.
 
 See [Deployment Guide](docs/deployment.md) for production deployment instructions.
 
-See [Agents Instructions](AGENTS.md) for development guidelines.
+See [Development Setup](docs/development.md) to build, test, and update dependencies.
 
 ## Documentation
 
@@ -126,6 +126,7 @@ See [Agents Instructions](AGENTS.md) for development guidelines.
 - [Browser Integrations Guide](docs/browser-integrations.md) - Chromium extension for Jira and Tampermonkey scripts for GitHub and Jira
 - [OS Wrappers Guide](docs/os-wrappers.md) - Building native apps that host Aionify
 - [Internationalization Guide](docs/i18n.md) - Working with translations
+- [Development Setup](docs/development.md) - Local builds, checks, and dependency maintenance
 - [Agents Instructions](AGENTS.md) - Development guidelines
 
 ## License
