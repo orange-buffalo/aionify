@@ -320,7 +320,6 @@ def hub_latest(repo, name, suffix):
 def docker(item):
     name, suffix = item["name"], item["suffix"]
     repo = name if "/" in name else "library/" + name
-    base = f"{HUB}/{repo}/tags"
     if name == "oven/bun":
         latest = tool("bun")["latest"]
     elif name == "eclipse-temurin":
@@ -328,10 +327,14 @@ def docker(item):
     else:
         latest = hub_latest(repo, name, suffix)
     tag = latest.replace("+", "_") + suffix
-    url = base + "/" + tag
+    return dict(latest=latest, **hub_tag(repo, tag))
+
+
+def hub_tag(repo, tag):
+    url = f"{HUB}/{repo}/tags/{tag}"
     row = json.loads(request(url))
     require(row["name"] == tag and re.fullmatch(DIGEST, row["digest"]), f"invalid digest {tag}")
-    return dict(latest=latest, identity=row["digest"], source=url,
+    return dict(identity=row["digest"], source=url,
                 published=utc(timestamp(row["tag_last_pushed"])))
 
 

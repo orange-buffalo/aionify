@@ -26,10 +26,33 @@
     ],
     "firstPartyActions": {"orange-buffalo/ci-actions": 4532247},
     "composeBuildOutputs": {"src/test/resources/docker-compose-e2e.yml": "AIONIFY_IMAGE"},
+    "postgresJdbc": ["src/test/resources/application-test.yml"],
     "images": [
       {"path": ".github/workflows/ci.yml", "name": "postgres", "reviewMajor": true},
       {"path": "src/test/resources/docker-compose-e2e.yml", "name": "postgres", "reviewMajor": true}
     ]
+  },
+  "reviewedSources": {
+    "build.gradle.kts": {
+      "playwright-browsers": {
+        "fingerprint": "c59f333794ebde1755d9e1a4d63ca46e4318ccd84ed352632084c19ec2bddb57",
+        "check": "Verify Chromium and default browser artifacts and platform overrides against the pinned Playwright driver."
+      },
+      "testcontainers-helpers": {
+        "fingerprint": "c625f3ca0d8fab4a0d27fa6319688b8e1d8c32116f0ed44405d4b25495b002fe",
+        "check": "Check Ryuk and conditional helper image digests and release dates for the selected Testcontainers version."
+      },
+      "native-images": {
+        "fingerprint": "96392d378d912642873d4202145214984ce050b6088161ba57a8a4cec58c129a",
+        "check": "Generate the native Dockerfile and check GraalVM and Wolfi digests and release evidence before changing the build."
+      }
+    },
+    "src/e2eTest/kotlin/io/orangebuffalo/aionify/DockerLoginE2ETest.kt": {
+      "compose-forwarder": {
+        "fingerprint": "5aa2f549eadebb41aff3347fe0b532937aec0812126a481a670793e0ac54f302",
+        "check": "Check the Socat image digest and release date for the exposed Compose service."
+      }
+    }
   },
   "groups": [
     ["action:orange-buffalo/ci-actions/setup-java", "action:orange-buffalo/ci-actions/setup-bun"],

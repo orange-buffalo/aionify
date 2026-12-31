@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 import gradle
+import indirect
 import pins
 
 
@@ -75,7 +76,7 @@ def trusted_playwright(lines, number, with_deps):
                               'args("install", "--with-deps", "chromium")'] and re.search(
             r"^val playwrightConfig by configurations\.creating \{\s*"
             r"extendsFrom\(configurations\.testImplementation\.get\(\)\)\s*\}$", "\n".join(lines), re.M):
-        return "Chromium and OS dependencies via pinned Playwright Java"
+        return "Chromium installer via pinned Playwright Java"
 
 
 def task_files(lines, number, line):
@@ -90,7 +91,6 @@ def inspect(root, files, policy, report):
     for path in sorted(files):
         file = root / path
         name = file.name
-        userscript = name.endswith(".user.js")
         workflow = path.startswith(".github/workflows/") and file.suffix in (".yaml", ".yml")
         kind = "GitHub Actions" if workflow else next((
             label for label, patterns in MANIFESTS.items()
@@ -105,8 +105,8 @@ def inspect(root, files, policy, report):
         if name in (".npmrc", ".yarnrc.yml"):
             record(report, path, "registry configuration")
         if not (kind in ("container", "Gradle", "GitHub Actions", "automation") or path in configured or images
-                or userscript
                 or name in ("gradle.properties", "bunfig.toml", "Makefile")
+                or name.endswith(".user.js")
                 or file.suffix in (".sh", ".bash", ".java", ".kt", ".yml", ".yaml", ".mdx")):
             continue
         if file.is_symlink() or not file.is_file():
@@ -134,18 +134,11 @@ def inspect(root, files, policy, report):
             continue
         stages = {"scratch"}
         lines = text.splitlines()
-        userscript_header = False
+        indirect.inspect(root, path, lines, policy, report)
+        if name.endswith(".user.js"):
+            continue
         for number, raw in enumerate(lines, 1):
             line = raw.strip()
-            if userscript:
-                # Metadata declarations are comments, but script body comments aren't dependencies.
-                if line == "// ==UserScript==":
-                    userscript_header = True
-                elif userscript_header and line == "// ==/UserScript==":
-                    break
-                elif userscript_header and re.match(r"//\s*@require\s+\S", line):
-                    record(report, path, "Userscript @require dependency requires manual review", number)
-                continue
             if not line or line.startswith(("#", "//")):
                 continue
 
@@ -182,16 +175,6 @@ def inspect(root, files, policy, report):
                 gap("automatic JDK provisioning")
             if name == "bunfig.toml" and re.search(r"\b(?:registry|scopes)\b", line):
                 gap("Bun registry override")
-            if kind == "Gradle":
-                if re.match(r"^tasks\.dockerfileNative\s*\{", line):
-                    gap("Review base images in the generated Micronaut native Dockerfile")
-                elif re.match(r"""^\w+\s*\(\s*["']org\.testcontainers:testcontainers(?=[:'"])""", line):
-                    gap("Testcontainers runtime helper images require manual review")
-                elif re.match(r"""^\w+\s*\(\s*["']com\.microsoft\.playwright:playwright(?=[:'"])""", line):
-                    gap("Playwright Java runtime browser downloads require manual review")
-            if (file.suffix in (".java", ".kt") and re.search(r"\.withExposedService\s*\(", line)
-                    and re.search(r"^import org\.testcontainers\.containers\.ComposeContainer;?$", text, re.M)):
-                gap("Testcontainers Compose port-forwarding image requires manual review")
             if path in policy.get("gradle", {}).get("files", []):
                 if re.search(r"\b(?:(?:maven|ivy)\s*[{(]|mavenLocal\(|google\(|flatDir|jcenter\()", line):
                     gap("additional Gradle repository")
@@ -206,11 +189,8 @@ def inspect(root, files, policy, report):
                 if "com.microsoft.playwright.CLI" in line and '"install"' in text:
                     if label := trusted_playwright(lines, number, policy["gradle"].get("playwrightWithDeps") is True):
                         accepted(label)
-                        record(report, path, "Playwright-managed Chromium artifacts require manual review", number + 1)
                     else:
                         gap("Playwright browser download")
-                    if number < len(lines) and re.match(r'args\("install",\s*"--with-deps"\s*[,)]', lines[number].strip()):
-                        record(report, path, "Playwright-managed OS packages require manual review", number + 1)
             stage = re.match(r"FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", line, re.I) \
                 if kind == "container" else None
             if kind == "container":
@@ -222,9 +202,9 @@ def inspect(root, files, policy, report):
                 if re.match(r"ADD\s+.*(?:https?://|git@)", line, re.I):
                     gap("external ADD download")
             ref = re.match(r"""(?:image\s*[:=]|container:)\s*["']?([^"'\s]+)""", line)
-            if re.search(r"(?<![\w:])jdbc:tc:", line):
-                gap("Testcontainers JDBC image requires manual review")
-            elif stage or ref or "@sha256:" in line or "DockerImageName.parse(" in line:
+            native_pin = (path.endswith(".gradle.kts") and re.fullmatch(
+                rf'graalImage\.set\("ghcr\.io/graalvm/native-image-community@{pins.DIGEST}"\)', line))
+            if not native_pin and (stage or ref or "@sha256:" in line or "DockerImageName.parse(" in line):
                 value = (stage or ref)[1] if stage or ref else line
                 if local and line == "image: ${" + local + "}":
                     accepted("Local Compose build output")

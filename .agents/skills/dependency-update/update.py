@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 import bun
 import gh_client
 import gradle
+import indirect
 import investigate
 import jdk
 import pins
@@ -98,16 +99,22 @@ def plan_local(root, policy, report):
     if "gradle" in policy:
         config = policy["gradle"]
         with adapter(report, gradle.XML, "Gradle verification metadata"):
-            gradle.inventory(root / gradle.XML)
+            hashes = gradle.inventory(root / gradle.XML)
         for path in config["files"]:
             with adapter(report, path, "Gradle declarations"):
                 items.extend(gradle.scan(root, {"files": [path]}))
         if config.get("wrapper"):
             with adapter(report, gradle.WRAPPER, "Gradle wrapper"):
                 items.extend(gradle.scan(root, {"files": [], "wrapper": True}))
+        for item in items:
+            if item["id"] == "maven:com.microsoft.playwright:playwright":
+                version = item["current"]
+                item["driverHash"] = hashes.get((f"com.microsoft.playwright:driver:{version}",
+                                                 f"driver-{version}.jar"))
     if "delivery" in policy:
         with adapter(report, POLICY, "delivery workflows, tools or images"):
             items.extend(pins.scan(root, policy["delivery"]))
+    indirect.align_jdbc(policy, items, report)
     return items
 
 
@@ -124,6 +131,10 @@ def plan(root, policy, cutoff, history, report):
     event("check highest stable versions and publication dates", pins=len(items))
     parallel(progress.track_lookups(items, lambda i: decide(i, cutoff, policy, refs)), items)
     for item in items:
+        if item.get("jdbc"):
+            indirect.check_jdbc(item, cutoff)
+        if "driverHash" in item:
+            indirect.check_browsers(item)
         if item["status"] == "unknown":
             report.setdefault("unknownSources", []).append(item["id"])
     save(observations, refs)
@@ -427,9 +438,11 @@ def perform(mode, state, folder, report, response=None):
                 print(exc.stderr, file=log)
         report.update(status="blocked", error=type(exc).__name__)
     followups = []
-    if report.get("extensionsNeeded") or report.get("unknownSources"):
+    if report.get("extensionsNeeded"):
         report["notice"] = "Incomplete dependency coverage. Some sources were not checked. See SETUP.md for integration."
         followups.append("complete-coverage")
+    elif report.get("unknownSources"):
+        report["notice"] = "Missing release evidence. Defer the affected pins and check the registry results."
     if report.get("error") == "ProvisioningError":
         report["diagnostic"] = "SDKMAN could not prepare the pinned JDK. Check SDKMAN and the exact candidate."
     elif report.get("error") and report["error"] not in (
