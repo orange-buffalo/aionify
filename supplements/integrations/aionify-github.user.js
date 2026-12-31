@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         Aionify GitHub Integration
 // @namespace    io.orangebuffalo.aionify
-// @version      1.0.0
+// @version      1.0.1
 // @description  Start/stop Aionify time tracking from GitHub issues and pull requests
 // @author       Aionify Contributors
 // @license      Apache-2.0
 // @match        https://github.com/*/*/issues/*
 // @match        https://github.com/*/*/pull/*
-// @require      https://raw.githubusercontent.com/orange-buffalo/aionify/main/supplements/integrations/aionify-engine.user.js
+// @require      https://raw.githubusercontent.com/orange-buffalo/aionify/5be6b6588790e2c3d95d5a407d10f0379143d504/supplements/integrations/aionify-engine.user.js
 // @downloadURL  https://raw.githubusercontent.com/orange-buffalo/aionify/main/supplements/integrations/aionify-github.user.js
 // @updateURL    https://raw.githubusercontent.com/orange-buffalo/aionify/main/supplements/integrations/aionify-github.user.js
 // @grant        GM_xmlhttpRequest

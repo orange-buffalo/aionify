@@ -1,12 +1,12 @@
 import java.time.Duration
 
 plugins {
-    kotlin("jvm") version "2.4.21"
-    kotlin("plugin.allopen") version "2.4.21"
-    id("com.google.devtools.ksp") version "2.3.12"
-    id("io.micronaut.application") version "5.0.2"
-    id("io.micronaut.docker") version "5.0.2"
-    id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
+    kotlin("jvm") version "2.5.0"
+    kotlin("plugin.allopen") version "2.5.0"
+    id("com.google.devtools.ksp") version "2.3.16"
+    id("io.micronaut.application") version "5.1.0"
+    id("io.micronaut.docker") version "5.1.0"
+    id("org.jlleitschuh.gradle.ktlint") version "15.0.1"
     id("com.github.jmongard.git-semver-plugin") version "0.20.0"
 }
 
@@ -70,7 +70,7 @@ dependencies {
 
     testImplementation("io.micronaut.test:micronaut-test-junit5")
     testImplementation("org.junit.jupiter:junit-jupiter")
-    testImplementation("com.microsoft.playwright:playwright:1.65.1")
+    testImplementation("com.microsoft.playwright:playwright:1.66.1")
     testImplementation("io.micronaut.test:micronaut-test-rest-assured")
     testImplementation("io.micronaut:micronaut-http-client")
     testImplementation("io.rest-assured:rest-assured")
@@ -78,7 +78,7 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers:2.0.5")
     testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")
     testImplementation("org.testcontainers:testcontainers-junit-jupiter:2.0.5")
-    testImplementation("org.awaitility:awaitility-kotlin:4.3.0")
+    testImplementation("org.awaitility:awaitility-kotlin:4.4.1")
 }
 
 // E2E tests source set
@@ -103,7 +103,7 @@ val e2eTestImplementation by configurations.getting {
 dependencies {
     e2eTestImplementation("org.testcontainers:testcontainers:2.0.5")
     e2eTestImplementation("org.testcontainers:testcontainers-junit-jupiter:2.0.5")
-    e2eTestImplementation("com.microsoft.playwright:playwright:1.65.1")
+    e2eTestImplementation("com.microsoft.playwright:playwright:1.66.1")
     e2eTestImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
     e2eTestImplementation("org.junit.platform:junit-platform-launcher:6.1.3")
 }
@@ -127,6 +127,7 @@ micronaut {
 
 val dockerImage = "ghcr.io/orange-buffalo/aionify:${project.version}"
 tasks.dockerfileNative {
+    graalImage.set("ghcr.io/graalvm/native-image-community@sha256:7d303a2e4e267a65d26bb1f5df5ea647ce24f158b4ec2f908a661928b6764e3a")
     // wolfi-base provides this nonroot account. Use numeric IDs for container policy checks.
     // Keep the executable root-owned so the runtime user cannot modify it.
     user("65532:65532")

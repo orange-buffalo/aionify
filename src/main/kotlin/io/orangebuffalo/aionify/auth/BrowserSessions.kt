@@ -4,6 +4,8 @@ import io.micronaut.context.annotation.Property
 import io.micronaut.data.annotation.Id
 import io.micronaut.data.annotation.MappedEntity
 import io.micronaut.data.annotation.Query
+import io.micronaut.data.connection.ConnectionDefinition
+import io.micronaut.data.connection.annotation.Connectable
 import io.micronaut.data.jdbc.annotation.JdbcRepository
 import io.micronaut.data.model.query.builder.sql.Dialect
 import io.micronaut.data.repository.CrudRepository
@@ -41,7 +43,7 @@ interface BrowserSessionRepository : CrudRepository<BrowserSession, String> {
 }
 
 @Singleton
-class BrowserSessions(
+open class BrowserSessions(
     private val repository: BrowserSessionRepository,
     private val clock: TimeService,
     @Property(name = "aionify.auth.remember-me.expiration-days", defaultValue = "30") private val maxDays: Long,
@@ -57,6 +59,14 @@ class BrowserSessions(
         userId: Long,
         admin: Boolean,
     ): Boolean = repository.isAuthorized(id, userId, admin, clock.now())
+
+    // An SSE worker can inherit the event publisher's connection after its transaction has ended.
+    @Connectable(propagation = ConnectionDefinition.Propagation.REQUIRES_NEW, readOnly = true)
+    open fun activeForEventDelivery(
+        id: String,
+        userId: Long,
+        admin: Boolean,
+    ): Boolean = active(id, userId, admin)
 
     fun revoke(id: String) = repository.deleteById(id)
 

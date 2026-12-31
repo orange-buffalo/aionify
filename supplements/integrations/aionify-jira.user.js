@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         Aionify Jira Integration
 // @namespace    io.orangebuffalo.aionify
-// @version      1.0.1
+// @version      1.0.2
 // @description  Start/stop Aionify time tracking from Jira issues
 // @author       Aionify Contributors
 // @license      Apache-2.0
 // @match        https://*.atlassian.net/browse/*
 // @match        https://*/jira/browse/*
 // @match        https://*.atlassian.net/jira/software/c/projects/*/issues*
-// @require      https://raw.githubusercontent.com/orange-buffalo/aionify/main/supplements/integrations/aionify-engine.user.js
+// @require      https://raw.githubusercontent.com/orange-buffalo/aionify/5be6b6588790e2c3d95d5a407d10f0379143d504/supplements/integrations/aionify-engine.user.js
 // @downloadURL  https://raw.githubusercontent.com/orange-buffalo/aionify/main/supplements/integrations/aionify-jira.user.js
 // @updateURL    https://raw.githubusercontent.com/orange-buffalo/aionify/main/supplements/integrations/aionify-jira.user.js
 // @grant        GM_xmlhttpRequest

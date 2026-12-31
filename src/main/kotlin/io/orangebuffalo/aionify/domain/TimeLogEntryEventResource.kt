@@ -95,7 +95,7 @@ class TimeLogEntryEventResource(
         return Flux
             .merge<Event<*>>(eventFlux, heartbeatFlux)
             .publishOn(Schedulers.boundedElastic())
-            .takeWhile { sessions.active(sid, userId, currentUser.user.isAdmin) }
+            .takeWhile { sessions.activeForEventDelivery(sid, userId, currentUser.user.isAdmin) }
     }
 }
 
