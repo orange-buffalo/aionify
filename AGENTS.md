@@ -145,7 +145,6 @@ Conventional Commits provide a standardized way to communicate the nature of cha
   - `src/lib/` - Utility functions
 - `docs/` - Project documentation
 - `.github/workflows/` - CI/CD workflows
-- `.github/actions/` - Custom GitHub Actions
 
 ## Coding Conventions
 
