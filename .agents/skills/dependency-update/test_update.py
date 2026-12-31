@@ -1,5 +1,6 @@
 """Offline behavioral checks. All Git writes go to disposable repositories."""
-from contextlib import chdir, redirect_stderr
+from contextlib import chdir, redirect_stderr, redirect_stdout
+import hashlib
 import io
 import json
 import os
@@ -8,12 +9,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import bun
 import gh_client
 import github
 import gradle
+import indirect
 import investigate
 import jdk
 import pins
@@ -582,33 +585,140 @@ class Workflow(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inconsistent image"):
             list(pins.scan(Path.cwd(), delivery))
 
-    def test_inventory_reports_testcontainers_jdbc_and_generated_native_images(self):
-        build = "build.gradle.kts"
-        jdbc = "application-test.yml"
-        Path(build).write_text('// tasks.dockerfileNative {\n'
-                               'tasks.dockerfileNativeExample {\n}\n'
-                               'tasks.dockerfileNative {\n    user("65532:65532")\n}\n')
-        digest = "a" * 64
-        Path(jdbc).write_text('datasources:\n'
-                              '  ordinary:\n    url: jdbc:postgresql://localhost/test\n'
-                              '  # url: jdbc:tc:postgresql:17:///disabled\n'
-                              '  local:\n    url: jdbc:tc:postgresql:17:///test?TC_INITSCRIPT=private.sql\n'
-                              f'  digest:\n    url: "jdbc:tc:postgresql:17.12@sha256:{digest}:///test"\n')
-        Path("compose.yml").write_text(f"image: postgres:17.12@sha256:{digest}\n")
-        self.policy.update(delivery=dict(images=[
-            dict(name="postgres", path="compose.yml", reviewMajor=True)]))
+    def test_same_project_userscript_requires_exact_commit_and_matching_blob(self):
+        Path("engine.js").write_text("let version = 1;\n")
+        update.git("add", "engine.js")
+        update.git("commit", "-qm", "script")
+        sha = update.git("rev-parse", "HEAD")
+        self.policy["gate"]["repo"] = "example/scripts"
         update.save(Path(update.POLICY), self.policy)
-
+        url = f"https://raw.githubusercontent.com/example/scripts/{sha}/engine.js"
+        wrapper = Path("wrapper.user.js")
+        wrapper.write_text(f"// ==UserScript==\n// @require  {url}\n// ==/UserScript==\n// @require ignored\n")
         result = self.inventory()
+        self.assertEqual([s["line"] for s in result["checkedSources"]], [2])
+        self.assertNotIn("followUps", result)
+        for bad in (url.replace(sha, "main"), url.replace("example/", "other/"), "https://example.org/secret"):
+            wrapper.write_text(f"// ==UserScript==\n// @require {bad}\n")
+            result = self.inventory()
+            self.assertNotIn(bad, json.dumps(result))
+            self.assertEqual(result["followUps"], ["complete-coverage"])
+        wrapper.write_text(f"// ==UserScript==\n// @require {url}\n")
+        Path("engine.js").write_text("let version = 2;\n")
+        self.assertEqual(self.inventory()["extensionsNeeded"][0]["line"], 2)
 
-        self.assertNotIn("private.sql", json.dumps(result))
-        self.assertEqual(result["pins"], 1)
-        self.assertEqual(result["extensionsNeeded"], [
-            dict(path=jdbc, line=6, source="Testcontainers JDBC image requires manual review"),
-            dict(path=jdbc, line=8, source="Testcontainers JDBC image requires manual review"),
-            dict(path=build, source="Gradle"),
-            dict(path=build, line=4, source="Review base images in the generated Micronaut native Dockerfile"),
-        ])
+    def test_jdbc_checks_installed_tag_even_when_latest_is_newer(self):
+        digest = "sha256:" + "a" * 64
+        Path("compose.yml").write_text("image: postgres:17.2@" + digest + "\n")
+        selector = Path("test.yml")
+        selector.write_text("url: jdbc:tc:postgresql:17.2:///test\n")
+        self.policy.update(delivery=dict(images=[dict(name="postgres", path="compose.yml")],
+                                         postgresJdbc=["test.yml"]), groups=[])
+        update.save(Path(update.POLICY), self.policy)
+        self.assertEqual(self.inventory()["checkedSources"][0]["tag"], "17.2")
+        for value, status in ((digest, "audit"), ("sha256:" + "c" * 64, "audit"), (None, "unknown")):
+            report = {}
+            with patch.object(pins, "docker", return_value=dict(latest="17.3", published=registry.utc(1))), \
+                    patch.object(pins, "hub_tag", return_value=dict(identity=value, published=registry.utc(1)),
+                                 side_effect=None if value else ValueError("private")) as lookup:
+                items = update.plan(self.root, self.policy, 10, self.folder / "history.json", report)
+            lookup.assert_called_once_with("library/postgres", "17.2")
+            self.assertEqual(items[0]["status"], status)
+            self.assertEqual("unknownSources" in report, not value)
+            self.assertNotIn("private", json.dumps(report))
+            if value:
+                self.assertIn("together" if value == digest else "digest", items[0]["reason"])
+        selector.write_text("url: jdbc:tc:postgresql:16.1:///test\n")
+        self.assertEqual(self.inventory()["followUps"], ["complete-coverage"])
+        selector.write_text("url: jdbc:tc:postgresql:17.2:///db?TC_INITSCRIPT=private.sql\n")
+        self.assertNotIn("private.sql", json.dumps(self.inventory()))
+
+    def test_reviewed_indirect_inputs_reopen_only_on_material_change(self):
+        build = "build.gradle.kts"
+        text = ('id("io.micronaut.docker") version "5.0.0"\n'
+                'testImplementation("org.testcontainers:testcontainers:2.0.0")\n'
+                'tasks.dockerfileNative {\n'
+                '  doFirst { println("}") } // }\n'
+                '  /* } */\n  /* multi-line\n     } */\n'
+                '  graalImage.set("ghcr.io/graalvm/native-image-community@sha256:' + "a" * 64 + '")\n}\n')
+        Path(build).write_text(text)
+        Path("Test.kt").write_text("import org.testcontainers.containers.ComposeContainer\n"
+                                  'container.withExposedService("db", 5432)\n')
+        policy = dict(gradle=dict(files=[build]))
+
+        def inspect():
+            report = {}
+            sources.inspect(self.root, [build, "Test.kt"], policy, report)
+            return report
+
+        gaps = inspect()["extensionsNeeded"]
+        self.assertEqual({i["source"] for i in gaps}, {"testcontainers-helpers", "native-images", "compose-forwarder"})
+        policy["reviewedSources"] = {}
+        for item in gaps:
+            policy["reviewedSources"].setdefault(item["path"], {})[item["source"]] = dict(
+                fingerprint=item["fingerprint"], check="Verify digests and dates")
+        Path(build).write_text("\n// another line\n" + text)
+        self.assertEqual(len(inspect()["manualSources"]), 3)
+        self.assertNotIn("extensionsNeeded", inspect())
+        for before, after, expected in (
+                ("2.0.0", "2.1.0", {"testcontainers-helpers", "compose-forwarder"}),
+                ("5.0.0", "5.1.0", {"native-images"}),
+                ("a" * 64, "b" * 64, {"native-images"}),
+                ("  graalImage", '  from("example:2")\n  graalImage', {"native-images"})):
+            with self.subTest(change=before):
+                Path(build).write_text(text.replace(before, after))
+                self.assertEqual({i["source"] for i in inspect().get("extensionsNeeded", [])}, expected)
+        Path(build).write_text(text.replace("/* } */", "/* unrelated */") +
+                               'tasks.other { doLast { println("other") } }\n')
+        self.assertNotIn("extensionsNeeded", inspect())
+
+    def test_browser_revisions_require_verified_driver_and_hold_upgrades(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as jar:
+            rows = [dict(name="chromium", revision="99", installByDefault=True),
+                    dict(name="preview", revision="101", installByDefault=False)]
+            jar.writestr("driver/package/browsers.json", json.dumps(dict(browsers=rows)))
+        raw = data.getvalue()
+        with patch.object(indirect, "request", return_value=raw):
+            item = dict(current="1.0.0", driverHash=hashlib.sha256(raw).hexdigest(), status="ready")
+            indirect.check_browsers(item)
+            self.assertEqual(item["browserDefaults"], {"chromium": "99"})
+            self.assertEqual(item["status"], "audit")
+            bad = dict(current="1.0.0", driverHash="a" * 64, status="current")
+            indirect.check_browsers(bad)
+            self.assertNotIn("browserDefaults", bad)
+            self.assertEqual(bad["status"], "unknown")
+
+    def test_indirect_inventory_ignores_lookalikes(self):
+        build = "build.gradle.kts"
+        fixtures = {
+            build: '''// tasks.dockerfileNative {
+tasks.dockerfileNativeExample { }
+// testImplementation("com.microsoft.playwright:playwright:1.65.0")
+testImplementation("com.microsoft.playwright:playwright-example:1.65.0")
+testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")
+// testImplementation("org.testcontainers:testcontainers:2.0.5")
+''',
+            "application-test.yml": "url: jdbc:postgresql://localhost/test\n"
+                                    "# url: jdbc:tc:postgresql:17:///disabled\n",
+            "Other.kt": 'import example.ComposeContainer\n'
+                        'val exposed = ComposeContainer(file).withExposedService("app", 8080)\n',
+            "ordinary.js": "// ==UserScript==\n// @require https://example.org/ignored.js\n// ==/UserScript==\n",
+        }
+        for name, content in fixtures.items():
+            Path(name).write_text(content)
+        report = {}
+        sources.inspect(Path.cwd(), fixtures, dict(gradle=dict(files=[build])), report)
+        self.assertFalse(report.get("extensionsNeeded"))
+
+    def test_playwright_runtime_without_install_task(self):
+        path = "build.gradle.kts"
+        for config in ("testImplementation", "e2eTestImplementation"):
+            Path(path).write_text(f'{config}("com.microsoft.playwright:playwright:1.65.0")\n')
+            report = {}
+            sources.inspect(Path.cwd(), [path], dict(gradle=dict(files=[path])), report)
+            self.assertNotIn("acceptedSources", report)
+            self.assertEqual([i["source"] for i in report["extensionsNeeded"]], ["playwright-browsers"])
 
     def test_playwright_acceptance_requires_pin_and_matching_install(self):
         path = "build.gradle.kts"
@@ -631,16 +741,13 @@ class Workflow(unittest.TestCase):
             self.assertIn("Playwright browser download", [g["source"] for g in result["extensionsNeeded"]])
 
         result = inspect(build)
-        self.assertEqual(result["extensionsNeeded"], [
-            dict(path=path, line=1, source="Playwright Java runtime browser downloads require manual review"),
-            dict(path=path, line=4, source="Playwright-managed Chromium artifacts require manual review"),
-        ])
+        self.assertEqual([g["source"] for g in result["extensionsNeeded"]], ["playwright-browsers"])
         self.assertEqual(result["acceptedSources"][0]["line"], 3)
         check_gap(build.replace(":1.65.0", ""))
         check_gap(build.replace("chromium", "firefox"))
         check_gap(build.replace("runtimeClasspath", "compileClasspath"))
         mixed = inspect(build + 'mainClass.set("com.microsoft.playwright.CLI")\nargs("install")\n')
-        self.assertEqual([1, 4, 5], [gap["line"] for gap in mixed["extensionsNeeded"]])
+        self.assertEqual([1, 5], [gap["line"] for gap in mixed["extensionsNeeded"]])
 
     def test_task_inputs_and_explicit_playwright_and_compose_exceptions(self):
         build = "build.gradle.kts"
@@ -665,86 +772,24 @@ args("install", "--with-deps", "chromium")
             report = {}
             sources.inspect(Path.cwd(), [build, compose], policy, report)
             return report
-        unapproved = inspect()
-        self.assertNotIn("acceptedSources", unapproved)
-        self.assertIn(dict(path=build, line=11, source="Playwright-managed OS packages require manual review"),
-                      unapproved["extensionsNeeded"])
+        self.assertNotIn("acceptedSources", inspect())
         policy["delivery"] = dict(composeBuildOutputs={compose: "APP_IMAGE"})
         policy["gradle"]["playwrightWithDeps"] = True
         result = inspect()
         self.assertEqual([(i["path"], i["line"]) for i in result["acceptedSources"]], [(build, 10), (compose, 1)])
-        self.assertEqual(result["extensionsNeeded"], [
-            dict(path=build, line=4, source="indirect Gradle declaration"),
-            dict(path=build, line=4, source="computed Gradle dependency"),
-            dict(path=build, line=5, source="Playwright Java runtime browser downloads require manual review"),
-            dict(path=build, line=11, source="Playwright-managed Chromium artifacts require manual review"),
-            dict(path=build, line=11, source="Playwright-managed OS packages require manual review"),
-            dict(path=compose, line=2, source="unmanaged image"),
-            dict(path=compose, line=3, source="unmanaged image"),
-            dict(path=compose, line=4, source="unreviewed Compose build context"),
-        ])
+        self.assertEqual({(i["path"], i["line"]) for i in result["extensionsNeeded"]},
+                         {(build, 4), (build, 5), (compose, 2), (compose, 3), (compose, 4)})
+        browsers = next(i for i in result["extensionsNeeded"] if i["source"] == "playwright-browsers")
+        policy["reviewedSources"] = {build: {"playwright-browsers": dict(
+            fingerprint=browsers["fingerprint"], check="Review driver browser revisions")}}
+        self.assertEqual([i["source"] for i in inspect()["manualSources"]], ["playwright-browsers"])
+        self.assertNotIn("OS packages", json.dumps(inspect()))
+        Path(build).write_text(Path(build).read_text() + 'exec("apt-get install other")\n')
+        self.assertIn("external install or download", {i["source"] for i in inspect()["extensionsNeeded"]})
+        Path(build).write_text(Path(build).read_text().replace("1.65.0", "1.66.0"))
+        self.assertIn("playwright-browsers", {i["source"] for i in inspect()["extensionsNeeded"]})
         Path(build).write_text(Path(build).read_text().replace("chromium", "firefox"))
         self.assertIn("Playwright browser download", {i["source"] for i in inspect()["extensionsNeeded"]})
-
-    def test_playwright_java_can_download_browsers_without_an_installer_task(self):
-        path = "build.gradle.kts"
-        Path(path).write_text('testImplementation("com.microsoft.playwright:playwright:1.65.0")\n'
-                              '// testImplementation("com.microsoft.playwright:playwright:1.65.0")\n'
-                              'e2eTestImplementation("com.microsoft.playwright:playwright:1.65.0")\n'
-                              'testImplementation("com.microsoft.playwright:playwright-example:1.65.0")\n')
-        report = {}
-        sources.inspect(Path.cwd(), [path], dict(gradle=dict(files=[path])), report)
-
-        self.assertNotIn("acceptedSources", report)
-        self.assertEqual(report.get("extensionsNeeded", []), [
-            dict(path=path, line=line, source="Playwright Java runtime browser downloads require manual review")
-            for line in (1, 3)
-        ])
-
-    def test_testcontainers_helper_images_remain_uncovered_with_pinned_java_and_local_compose(self):
-        build, compose, e2e = "build.gradle.kts", "compose.yml", "DockerLoginE2ETest.kt"
-        Path(build).write_text('testImplementation("org.testcontainers:testcontainers:2.0.5")\n'
-                               'testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")\n'
-                               '// testImplementation("org.testcontainers:testcontainers:2.0.5")\n'
-                               'e2eTestImplementation("org.testcontainers:testcontainers:2.0.5")\n')
-        Path(compose).write_text("image: ${APP_IMAGE}\n")
-        Path(e2e).write_text("import org.testcontainers.containers.ComposeContainer\n"
-                             "val unexposed = ComposeContainer(file)\n"
-                             "val exposed = ComposeContainer(file)\n"
-                             '    .withExposedService("app", 8080)\n')
-        Path("Other.kt").write_text('import example.ComposeContainer\n'
-                                   'val exposed = ComposeContainer(file).withExposedService("app", 8080)\n')
-        report = {}
-        policy = dict(gradle=dict(files=[build]), delivery=dict(composeBuildOutputs={compose: "APP_IMAGE"}))
-        sources.inspect(Path.cwd(), [build, compose, e2e, "Other.kt"], policy, report)
-
-        self.assertEqual([(i["path"], i["line"]) for i in report["acceptedSources"]], [(compose, 1)])
-        self.assertEqual(report["extensionsNeeded"], [
-            dict(path=e2e, line=4, source="Testcontainers Compose port-forwarding image requires manual review"),
-            dict(path=build, line=1, source="Testcontainers runtime helper images require manual review"),
-            dict(path=build, line=4, source="Testcontainers runtime helper images require manual review"),
-        ])
-
-    def test_inventory_reports_userscript_requires_only_in_metadata_and_redacts_urls(self):
-        req = "// @require https://example.org/private-location.js#sha256=private-fragment\n"
-        other = "// @require https://raw.githubusercontent.com/owner/project/main/engine.user.js\n"
-        header = "// ==UserScript==\n" + "// @downloadURL https://example.org/script.user.js\n"
-        end = "// ==/UserScript==\n"
-        Path("github.user.js").write_text(header + other + end + req)
-        Path("jira.user.js").write_text(header + other + req + end)
-        Path("engine.user.js").write_text(header + end)
-        Path("example.js").write_text(header + req + end)
-
-        result = self.inventory()
-
-        self.assertEqual(result["pins"], 0)
-        self.assertEqual(result["extensionsNeeded"], [
-            dict(path=path, line=line, source="Userscript @require dependency requires manual review")
-            for path, line in (("github.user.js", 3), ("jira.user.js", 3), ("jira.user.js", 4))
-        ])
-        self.assertEqual(result["followUps"], ["complete-coverage"])
-        self.assertNotIn("https://", json.dumps(result))
-        self.assertNotIn("private-", json.dumps(result))
 
     def test_sdkman_trust_is_limited_to_the_exact_ci_install(self):
         path = ".github/workflows/ci.yml"
@@ -816,9 +861,12 @@ args("install", "--with-deps", "chromium")
     def test_missing_evidence_is_reported_without_exposing_registry_errors(self):
         Path("Dockerfile").write_text("FROM base:1.0.0@sha256:" + "a" * 64 + "\n")
         self.policy.update(delivery=dict(images=[dict(name="base", path="Dockerfile")]), groups=[])
-        with patch.object(pins, "discover", side_effect=ValueError("secret")):
-            update.workflow("scan", self.policy, self.folder.parent, self.folder, self.report)
+        update.save(Path(update.POLICY), self.policy)
+        with patch.object(pins, "discover", side_effect=ValueError("secret")), redirect_stdout(io.StringIO()):
+            update.perform("scan", self.folder.parent, self.folder, self.report)
         self.assertEqual(self.report["unknownSources"], ["image:base"])
+        self.assertIn("notice", self.report)
+        self.assertNotIn("followUps", self.report)
         self.assertNotIn("secret", json.dumps(self.report))
 
     def test_bad_configured_source_blocks_with_location_and_without_leaking_spec(self):

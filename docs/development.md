@@ -59,8 +59,11 @@ hashes. Run `./gradlew testClasses e2eTestClasses dockerfileNative` with
 strict verification: `help` alone misses the KSP compiler and GraalVM
 reachability metadata ZIP. Never replace a mismatched hash to pass a build.
 
-The inventory reports the following inputs under `extensionsNeeded`. It
-doesn't check their release dates or artifact identities:
+The inventory lists verified local selectors under `checkedSources`.
+`manualSources` lists recurring checks recorded in `.agents/dependencies.json`.
+Review new or changed declarations under `extensionsNeeded` before updating
+their fingerprints. A failed registry lookup defers that dependency until
+evidence is available.
 
 - `installPlaywrightBrowsers` in `build.gradle.kts` runs Playwright's
   `install --with-deps chromium`. It installs Chromium and its headless
@@ -68,10 +71,10 @@ doesn't check their release dates or artifact identities:
   during the tests after that install. Locally, the Playwright Java
   dependencies can also download the driver's default browser set when
   `Playwright.create()` first runs without `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD`.
-  When updating Playwright, inspect the pinned driver's `browsers.json` and
-  review the browser artifacts and the OS packages selected on each target.
-  The accepted installer entry describes the command, not verification of
-  those downloads.
+  The live scan checks the current driver's SHA-256 and reports its default
+  browser revisions in `plan.json`. Verify browser artifacts and platform
+  overrides separately. OS packages installed by Playwright are exempt from
+  checks and audits. Independently installed packages are still in scope.
 - The Testcontainers Java pins in `build.gradle.kts` don't pin the Docker
   images the library selects at runtime. Review Ryuk and any conditional
   helpers (such as Alpine for Docker host discovery), including their
@@ -80,8 +83,8 @@ doesn't check their release dates or artifact identities:
   accepted `${AIONIFY_IMAGE}` entry is only the application image built by
   CI; it doesn't cover those helpers.
 - `src/test/resources/application-test.yml` selects local PostgreSQL by a
-  Testcontainers JDBC tag, not a digest. Review the tag's resolved digest and
-  compare it with the CI and E2E pins. When changing the selector, run a
+  Testcontainers JDBC tag. The inventory checks tag alignment with CI and
+  E2E. The live scan checks the current tag's digest and age. When changing it, run a
   database-backed test without `AIONIFY_TEST_POSTGRES_URL`; CI's service
   overrides the local selector.
 - `tasks.dockerfileNative` in `build.gradle.kts` uses Micronaut's generated
@@ -95,11 +98,12 @@ doesn't check their release dates or artifact identities:
   discover wrapper updates. When updating the engine, review the intended
   commit, update both `@require` URLs, increment both wrapper `@version`
   values, and test both scripts with that engine revision. The inventory
-  reports the declarations without resolving their URLs.
+  compares each pinned ancestor's engine with the index and working copy.
+  Run it with the referenced commits available locally.
 
 Apply the same 72-hour minimum to any changed third-party artifacts found
 during these manual checks. Don't use a Java library's release date as evidence
-for an image, browser download, or OS package it selects.
+for an image or browser download it selects.
 
 The runner is inventory-only. It can report eligible releases but cannot
 verify candidates, update dependencies, or publish changes. See the

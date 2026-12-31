@@ -50,14 +50,16 @@ sources. Example `.agents/dependencies.json`:
 - Omit unused adapters. Use `.` for a root Bun package. `manual` maps exact
   `plan.json` IDs to hold reasons. `groups` contains disjoint lists of IDs
   that must target the same version and be excluded together.
-- The inventory trusts pinned Playwright Java to download its Chromium
-  headless shell. It records `acceptedSources` instead of a gap for
+- The inventory recognizes the pinned Playwright Java installer.
+  It records the command under `acceptedSources` for
   `install --only-shell chromium` via the test runtime classpath with a
   literal `testImplementation` pin in the same configured Gradle file.
   For a reviewed `playwrightConfig` extending `testImplementation`, set
   `gradle.playwrightWithDeps` to `true` to record the exact
-  `install --with-deps chromium` invocation as an exception. Review the
-  browser and system packages separately; their downloads aren't verified.
+  `install --with-deps chromium` invocation. Check the Playwright pin and
+  review browser revisions and artifacts. OS packages installed by
+  Playwright are exempt from checks and audits. Independent package
+  installs are still in scope.
 - For a GitHub gate, identify the checks covering builds, suites and packaging.
   Use the actual `workflow name/job name` values. Configure
   `origin` for GitHub.com and authenticate `gh` with PR, check,
@@ -88,6 +90,61 @@ sources. Example `.agents/dependencies.json`:
   sensitive. `editable: []` means exclusion or stop only. Allow only
   narrow, non-sensitive production source paths for single-identifier import
   and method renames. Syntax checks cannot prove behavior; CI must cover it.
+
+## Indirect sources and review decisions
+
+`checkedSources` describes the checks actually performed:
+
+- For a `.user.js` metadata `@require` pointing to `raw.githubusercontent.com`
+  in `gate.repo`, use a full ancestor commit and a regular script whose
+  contents match both the index and checkout. This compares local Git
+  objects, not network availability. Fetch missing history before reviewing
+  gaps. Other URLs require integration.
+- For a Testcontainers PostgreSQL JDBC URL, list the YAML files under
+  `delivery.postgresJdbc`. Each needs one literal `url: jdbc:tc:postgresql:17.2:///db`
+  matching the configured `image:postgres` version. Inventory compares tags;
+  live planning also checks the installed tag's digest and publication
+  time against the image pin and cutoff. Inspect `jdbcTag` in `plan.json`.
+  Review image changes together; the runner won't update only one selector.
+
+For a literal Playwright Java pin, live planning verifies the same-version
+driver JAR from Maven Central against Gradle's SHA-256 baseline. See
+`browserDefaults` in `plan.json` for the default revisions. Check platform
+overrides, actual browser bytes and publication dates separately. The
+runner holds an eligible driver upgrade for that review. It doesn't
+install browsers or inspect Playwright-managed OS packages.
+
+Some artifacts are chosen by a tool at runtime. Inventory groups related
+declarations by file and reports a `fingerprint` for `playwright-browsers`,
+`testcontainers-helpers`, `compose-forwarder` and `native-images`. Inspect
+the declarations, controlling versions, generated files and registry
+evidence. When the remaining check is intentionally manual, record the
+exact fingerprint and required check in the policy. For example:
+
+```json
+{
+  "reviewedSources": {
+    "build.gradle.kts": {
+      "playwright-browsers": {
+        "fingerprint": "<reviewed fingerprint from inventory>",
+        "check": "Compare the pinned driver's browser revisions and artifact dates."
+      }
+    }
+  }
+}
+```
+
+Check these entries on full audits and before changing the controlling
+tool. Re-run inventory on the candidate. Matching entries appear under
+`manualSources`, never as automatically verified. Moving a declaration
+down a few lines doesn't reopen the question. A new path, changed pin,
+installer or matching declaration does. Compose forwarders also track the
+Testcontainers declarations in configured Gradle files. Native images track
+the `tasks.dockerfileNative` block, Micronaut plugin declarations and the
+configured SDKMAN pin. Remove obsolete records. Never
+copy fingerprints blindly, waive a registry failure or accept a new
+artifact by refreshing the record. Inspect indirect behavior outside
+these literal patterns separately.
 
 ## Baselines and coverage
 
@@ -367,8 +424,9 @@ Report `notice` even on success and identify gaps for review:
   Unsupported configured pins, detected registry overrides and unreadable
   inputs block live planning. Other hints are advisory; a green merge covers
   only the configured updates.
-- `unknownSources` lists pins with missing or ambiguous evidence. Check
-  `plan.json` for transient lookup failures before planning an extension.
+- `unknownSources` lists deferred pins with missing or ambiguous evidence.
+  Check `plan.json` for transient lookup failures. These alone don't trigger
+  `complete-coverage`. Report them even if no follow-up is requested.
 - Discovery uses filename and text patterns, not full build execution. It
   cannot reliably discover arbitrary programs, generated pins or downloads
   internal to third-party tools. Report additional gaps found manually.

@@ -41,7 +41,10 @@ Project documentation is organized as follows:
 - Use `product-writing` for user-facing text and documentation. Verify wording
   against the actual behavior, including rendered UI states and accessible names.
 - Use `code-review` for substantive changes. Keep the read-only Standards and Spec
-  assessments independent and report missing review evidence.
+  assessments independent and report missing review evidence. For routine
+  dependency updates and narrow compatibility fixes that preserve behavior,
+  inspect the diff and run targeted checks instead. Use CI for full gates
+  it covers. Review substantive tooling, security and behavior changes separately.
 - Activate the Temurin JDK pinned in `.sdkmanrc` with `sdk env install` and `sdk env`
   before running Gradle. See [development setup](docs/development.md).
 - Keep Gradle dependency verification strict. Check new artifacts against the
