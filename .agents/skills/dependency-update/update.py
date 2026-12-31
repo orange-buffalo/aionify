@@ -99,18 +99,13 @@ def plan_local(root, policy, report):
     if "gradle" in policy:
         config = policy["gradle"]
         with adapter(report, gradle.XML, "Gradle verification metadata"):
-            hashes = gradle.inventory(root / gradle.XML)
+            gradle.inventory(root / gradle.XML)
         for path in config["files"]:
             with adapter(report, path, "Gradle declarations"):
                 items.extend(gradle.scan(root, {"files": [path]}))
         if config.get("wrapper"):
             with adapter(report, gradle.WRAPPER, "Gradle wrapper"):
                 items.extend(gradle.scan(root, {"files": [], "wrapper": True}))
-        for item in items:
-            if item["id"] == "maven:com.microsoft.playwright:playwright":
-                version = item["current"]
-                item["driverHash"] = hashes.get((f"com.microsoft.playwright:driver:{version}",
-                                                 f"driver-{version}.jar"))
     if "delivery" in policy:
         with adapter(report, POLICY, "delivery workflows, tools or images"):
             items.extend(pins.scan(root, policy["delivery"]))
@@ -133,8 +128,6 @@ def plan(root, policy, cutoff, history, report):
     for item in items:
         if item.get("jdbc"):
             indirect.check_jdbc(item, cutoff)
-        if "driverHash" in item:
-            indirect.check_browsers(item)
         if item["status"] == "unknown":
             report.setdefault("unknownSources", []).append(item["id"])
     save(observations, refs)
@@ -145,6 +138,7 @@ def plan(root, policy, cutoff, history, report):
         require(set(ids) <= keys and not seen.intersection(ids), "invalid alignment group")
         seen.update(ids)
         members = [i for i in items if i["id"] in ids]
+        require(not any(i.get("agentEdit") for i in members), "agent-edited images cannot be grouped")
         if any(i["status"] not in ("ready", "current") for i in members) or len({
                 i.get("alignment", i.get("latest")) for i in members}) != 1:
             for i in members:
@@ -300,8 +294,17 @@ def workflow(mode, policy, state, folder, report, response=None):
         save(folder / "plan.json", items)
         report["counts"] = dict(Counter(i["status"] for i in items))
         report["attention"] = [i["id"] for i in items if i["status"] in ("unknown", "audit")]
-        active = [i for i in items if i["status"] == "ready"]
-        event("eligibility decided", eligible=len(active), pins=len(items))
+        ready = [i for i in items if i["status"] == "ready"]
+        edits = [i["id"] for i in ready if i.get("agentEdit")]
+        if edits:
+            report["agentUpdates"] = edits
+            report["attention"].extend(edits)
+        active = [i for i in ready if not i.get("agentEdit")]
+        event("eligibility decided", eligible=len(ready), pins=len(items))
+        if edits and (mode == "run" or (mode == "verify" and not active)):
+            report["diagnostic"] = ("Image selectors require agent edits. Nothing was applied. "
+                                    "Check plan.json and follow the agent update steps in SETUP.md.")
+            return "agent-updates-required"
         if mode == "scan" or not active:
             return "scanned" if mode == "scan" else "no-updates"
     if pr and not report.get("pr"):

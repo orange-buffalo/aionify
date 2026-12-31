@@ -1,6 +1,5 @@
 """Offline behavioral checks. All Git writes go to disposable repositories."""
 from contextlib import chdir, redirect_stderr, redirect_stdout
-import hashlib
 import io
 import json
 import os
@@ -9,14 +8,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import zipfile
 from unittest.mock import patch
 
 import bun
 import gh_client
 import github
 import gradle
-import indirect
 import investigate
 import jdk
 import pins
@@ -633,7 +630,7 @@ class Workflow(unittest.TestCase):
         selector.write_text("url: jdbc:tc:postgresql:17.2:///db?TC_INITSCRIPT=private.sql\n")
         self.assertNotIn("private.sql", json.dumps(self.inventory()))
 
-    def test_reviewed_indirect_inputs_reopen_only_on_material_change(self):
+    def test_helper_and_builder_inventory_exempts_only_generated_defaults(self):
         build = "build.gradle.kts"
         text = ('id("io.micronaut.docker") version "5.0.0"\n'
                 'testImplementation("org.testcontainers:testcontainers:2.0.0")\n'
@@ -653,41 +650,98 @@ class Workflow(unittest.TestCase):
 
         gaps = inspect()["extensionsNeeded"]
         self.assertEqual({i["source"] for i in gaps}, {"testcontainers-helpers", "native-images", "compose-forwarder"})
-        policy["reviewedSources"] = {}
-        for item in gaps:
-            policy["reviewedSources"].setdefault(item["path"], {})[item["source"]] = dict(
-                fingerprint=item["fingerprint"], check="Verify digests and dates")
-        Path(build).write_text("\n// another line\n" + text)
-        self.assertEqual(len(inspect()["manualSources"]), 3)
+        refs = [s + "@sha256:" + "b" * 64 for s in
+                ["testcontainers/ryuk:0.14.0", "alpine:3.17", "alpine/socat:1.7.4.3-r0"]]
+        policy["delivery"] = dict(testcontainers=dict(version="2.0.0", images=refs),
+                                  images=[dict(name=pins.GRAAL, path=build, tag="25i6-25.0.5.1-ol9")])
+        selectors = inspect()["extensionsNeeded"][0]
+        policy["delivery"]["testcontainers"]["selectors"] = selectors["fingerprint"]
+        source = Path("Test.kt")
+        original = source.read_text()
+        for addition, changed in (('println(tableContainer)', False), ('if (enabled) GenericContainer("helper:1")', True),
+                                  ('compose.withLocalCompose(true)', True)):
+            source.write_text(original + addition + "\n")
+            self.assertEqual(bool(inspect().get("extensionsNeeded")), changed)
+        source.write_text('GenericContainer(\n"helper:1"\n)\n')
+        before = inspect()["extensionsNeeded"][0]["fingerprint"]
+        source.write_text('GenericContainer(\n"helper:2"\n)\n')
+        self.assertNotEqual(inspect()["extensionsNeeded"][0]["fingerprint"], before)
+        source.write_text(original)
+        items = list(pins.scan(self.root, policy["delivery"]))
+        self.assertEqual(len(items), 4)
+        self.assertEqual(items[0]["pinned"], "sha256:" + "a" * 64)
+        self.assertEqual(len(inspect()["checkedSources"]), 2)
+        self.assertNotIn("manualSources", inspect())
         self.assertNotIn("extensionsNeeded", inspect())
         for before, after, expected in (
-                ("2.0.0", "2.1.0", {"testcontainers-helpers", "compose-forwarder"}),
-                ("5.0.0", "5.1.0", {"native-images"}),
-                ("a" * 64, "b" * 64, {"native-images"}),
+                ("2.0.0", "2.1.0", {"testcontainers-helpers"}),
+                ("5.0.0", "5.1.0", set()),
                 ("  graalImage", '  from("example:2")\n  graalImage', {"native-images"})):
             with self.subTest(change=before):
                 Path(build).write_text(text.replace(before, after))
                 self.assertEqual({i["source"] for i in inspect().get("extensionsNeeded", [])}, expected)
-        Path(build).write_text(text.replace("/* } */", "/* unrelated */") +
-                               'tasks.other { doLast { println("other") } }\n')
-        self.assertNotIn("extensionsNeeded", inspect())
+        Path(build).write_text(text)
+        refs.pop()
+        self.assertEqual(inspect()["extensionsNeeded"][0]["source"], "compose-forwarder")
+        refs.append("testcontainers/sshd:1.3.0@sha256:" + "b" * 64)
+        sshd = list(pins.scan(self.root, policy["delivery"]))[-1]
+        with patch.object(pins, "registry_json", side_effect=[
+                dict(token="test"), dict(name="testcontainers/sshd", tags=["latest", "1.4.0", "1.5.0-rc1"])]), \
+                patch.object(pins, "hub_tag", return_value=dict(identity=sshd["pinned"], published=registry.utc(1))):
+            self.assertEqual(registry.decide(sshd, 10, policy)["status"], "ready")
+        self.assertEqual((sshd["id"], sshd["latest"], sshd["agentEdit"]), ("image:testcontainers/sshd", "1.4.0", True))
+        refs.append("private.example/org/another:1.2.3@sha256:" + "b" * 64)
+        with self.assertRaises(ValueError):
+            list(pins.scan(self.root, policy["delivery"]))
 
-    def test_browser_revisions_require_verified_driver_and_hold_upgrades(self):
-        data = io.BytesIO()
-        with zipfile.ZipFile(data, "w") as jar:
-            rows = [dict(name="chromium", revision="99", installByDefault=True),
-                    dict(name="preview", revision="101", installByDefault=False)]
-            jar.writestr("driver/package/browsers.json", json.dumps(dict(browsers=rows)))
-        raw = data.getvalue()
-        with patch.object(indirect, "request", return_value=raw):
-            item = dict(current="1.0.0", driverHash=hashlib.sha256(raw).hexdigest(), status="ready")
-            indirect.check_browsers(item)
-            self.assertEqual(item["browserDefaults"], {"chromium": "99"})
-            self.assertEqual(item["status"], "audit")
-            bad = dict(current="1.0.0", driverHash="a" * 64, status="current")
-            indirect.check_browsers(bad)
-            self.assertNotIn("browserDefaults", bad)
-            self.assertEqual(bad["status"], "unknown")
+    def test_helper_age_drift_and_agent_updates(self):
+        digest = "sha256:" + "a" * 64
+        tag = dict(identity=digest, published=registry.utc(1))
+        delivery = dict(testcontainers=dict(version="2.0.0", images=["alpine/socat:1.7.4.3-r0@" + digest]))
+        policy = dict(base="main", gate=dict(type="inventory-only"), delivery=delivery)
+        with patch.object(pins, "registry_json", side_effect=[
+                dict(token="test"), dict(name="alpine/socat", tags=["1.7.4.3-r9", "1.7.4.3-r10", "latest"])]):
+            self.assertEqual(pins.hub_latest("alpine/socat", "alpine/socat", ""), "1.7.4.3-r10")
+        with patch.object(pins, "hub_latest", return_value="1.8.1.3"), \
+                patch.object(pins, "hub_tag", side_effect=[tag, tag]), patch.object(gh_client, "authenticate"):
+            self.assertEqual(update.workflow("scan", policy, self.folder.parent, self.folder, self.report), "scanned")
+        self.assertEqual(self.report["agentUpdates"], ["image:alpine/socat"])
+        self.assertEqual(self.report["counts"], {"ready": 1})
+        items = json.loads((self.folder / "plan.json").read_text())
+        with self.assertRaises(ValueError):
+            pins.apply(self.root, items, delivery, 10)
+        for mode, batch in (("run", items), ("verify", items), ("run", items + self.items)):
+            with patch.object(update, "plan", return_value=batch):
+                self.assertEqual(update.workflow(mode, self.policy, self.folder.parent, self.folder, {}),
+                                 "agent-updates-required")
+        for date, status in ((1, "ready"), (11, "cooling")):
+            item, = pins.scan(self.root, delivery)
+            replacement = dict(identity="sha256:" + "d" * 64, published=registry.utc(date))
+            with patch.object(pins, "hub_latest", return_value=item["current"]), \
+                    patch.object(pins, "hub_tag", return_value=replacement):
+                self.assertEqual(registry.decide(item, 10, policy)["status"], status)
+        for latest, installed, status in ((dict(tag, published=registry.utc(11)), tag, "cooling"),
+                                           (tag, dict(tag, identity="sha256:" + "c" * 64), "audit")):
+            item, = pins.scan(self.root, delivery)
+            with patch.object(pins, "hub_latest", return_value="1.8.1.3"), \
+                    patch.object(pins, "hub_tag", side_effect=[latest, installed]):
+                self.assertEqual(registry.decide(item, 10, policy)["status"], status)
+
+    def test_graal_checks_exact_manifest_release_line_and_package_date(self):
+        digest = "sha256:" + "a" * 64
+        ref = dict(name=pins.GRAAL, kind="image", id="image:" + pins.GRAAL, current="25.0.4",
+                   pinned="sha256:" + "b" * 64, tag="25i2-25.0.4-ol9", agentEdit=True)
+        tag = "25i6-25.0.5.1-ol9"
+        tags = dict(name="graalvm/native-image-community", tags=[ref["tag"], tag, "25.0.8-muslib-ol9",
+                    "25.0.6-ol10", "26.0.0-ol9", "25.0.8-ea-ol9", tag + "-20261124"])
+        for date, status in ((None, "unknown"), (1, "ready"), (11, "cooling")):
+            response = [dict(name=digest, created_at=registry.utc(date or 1),
+                             metadata=dict(container=dict(tags=[tag])))] if date else []
+            with patch.object(pins, "registry_json", side_effect=[dict(token="test"), tags, digest]), \
+                    patch.object(gh_client, "call", return_value=json.dumps(response)):
+                item = registry.decide(ref.copy(), 10, {})
+            self.assertEqual(item["status"], status)
+            self.assertEqual(item["imageTag"], tag)
 
     def test_indirect_inventory_ignores_lookalikes(self):
         build = "build.gradle.kts"
@@ -718,9 +772,12 @@ testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")
             report = {}
             sources.inspect(Path.cwd(), [path], dict(gradle=dict(files=[path])), report)
             self.assertNotIn("acceptedSources", report)
-            self.assertEqual([i["source"] for i in report["extensionsNeeded"]], ["playwright-browsers"])
+            self.assertEqual(report.get("extensionsNeeded", []), [])
+            self.assertNotIn("manualSources", report)
+            self.assertEqual([item["id"] for item in gradle.scan(Path.cwd(), {"files": [path]})],
+                             ["maven:com.microsoft.playwright:playwright"])
 
-    def test_playwright_acceptance_requires_pin_and_matching_install(self):
+    def test_playwright_install_uses_package_cooldown_only(self):
         path = "build.gradle.kts"
         build = '''testImplementation("com.microsoft.playwright:playwright:1.65.0")
     classpath = sourceSets.test.get().runtimeClasspath
@@ -738,16 +795,15 @@ testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")
         def check_gap(text):
             result = inspect(text)
             self.assertNotIn("acceptedSources", result)
-            self.assertIn("Playwright browser download", [g["source"] for g in result["extensionsNeeded"]])
+            self.assertIn("Missing Playwright package pin", [g["source"] for g in result["extensionsNeeded"]])
 
         result = inspect(build)
-        self.assertEqual([g["source"] for g in result["extensionsNeeded"]], ["playwright-browsers"])
+        self.assertNotIn("extensionsNeeded", result)
         self.assertEqual(result["acceptedSources"][0]["line"], 3)
         check_gap(build.replace(":1.65.0", ""))
-        check_gap(build.replace("chromium", "firefox"))
-        check_gap(build.replace("runtimeClasspath", "compileClasspath"))
+        self.assertNotIn("extensionsNeeded", inspect(build.replace("chromium", "firefox")))
         mixed = inspect(build + 'mainClass.set("com.microsoft.playwright.CLI")\nargs("install")\n')
-        self.assertEqual([1, 5], [gap["line"] for gap in mixed["extensionsNeeded"]])
+        self.assertNotIn("extensionsNeeded", mixed)
 
     def test_task_inputs_and_explicit_playwright_and_compose_exceptions(self):
         build = "build.gradle.kts"
@@ -772,24 +828,20 @@ args("install", "--with-deps", "chromium")
             report = {}
             sources.inspect(Path.cwd(), [build, compose], policy, report)
             return report
-        self.assertNotIn("acceptedSources", inspect())
+        self.assertEqual(len(inspect()["acceptedSources"]), 1)
         policy["delivery"] = dict(composeBuildOutputs={compose: "APP_IMAGE"})
-        policy["gradle"]["playwrightWithDeps"] = True
         result = inspect()
         self.assertEqual([(i["path"], i["line"]) for i in result["acceptedSources"]], [(build, 10), (compose, 1)])
         self.assertEqual({(i["path"], i["line"]) for i in result["extensionsNeeded"]},
-                         {(build, 4), (build, 5), (compose, 2), (compose, 3), (compose, 4)})
-        browsers = next(i for i in result["extensionsNeeded"] if i["source"] == "playwright-browsers")
-        policy["reviewedSources"] = {build: {"playwright-browsers": dict(
-            fingerprint=browsers["fingerprint"], check="Review driver browser revisions")}}
-        self.assertEqual([i["source"] for i in inspect()["manualSources"]], ["playwright-browsers"])
+                         {(build, 4), (compose, 2), (compose, 3), (compose, 4)})
+        self.assertNotIn("manualSources", inspect())
         self.assertNotIn("OS packages", json.dumps(inspect()))
         Path(build).write_text(Path(build).read_text() + 'exec("apt-get install other")\n')
         self.assertIn("external install or download", {i["source"] for i in inspect()["extensionsNeeded"]})
         Path(build).write_text(Path(build).read_text().replace("1.65.0", "1.66.0"))
-        self.assertIn("playwright-browsers", {i["source"] for i in inspect()["extensionsNeeded"]})
+        self.assertNotIn("playwright-browsers", json.dumps(inspect()))
         Path(build).write_text(Path(build).read_text().replace("chromium", "firefox"))
-        self.assertIn("Playwright browser download", {i["source"] for i in inspect()["extensionsNeeded"]})
+        self.assertEqual(len(inspect()["acceptedSources"]), 2)
 
     def test_sdkman_trust_is_limited_to_the_exact_ci_install(self):
         path = ".github/workflows/ci.yml"

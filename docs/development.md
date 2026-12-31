@@ -60,10 +60,9 @@ strict verification: `help` alone misses the KSP compiler and GraalVM
 reachability metadata ZIP. Never replace a mismatched hash to pass a build.
 
 The inventory lists verified local selectors under `checkedSources`.
-`manualSources` lists recurring checks recorded in `.agents/dependencies.json`.
-Review new or changed declarations under `extensionsNeeded` before updating
-their fingerprints. A failed registry lookup defers that dependency until
-evidence is available.
+Review new or changed declarations under `extensionsNeeded`. The live scan
+lists eligible image changes that need code edits in `agentUpdates`. A failed
+registry lookup defers that dependency until evidence is available.
 
 - `installPlaywrightBrowsers` in `build.gradle.kts` runs Playwright's
   `install --with-deps chromium`. It installs Chromium and its headless
@@ -71,27 +70,27 @@ evidence is available.
   during the tests after that install. Locally, the Playwright Java
   dependencies can also download the driver's default browser set when
   `Playwright.create()` first runs without `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD`.
-  The live scan checks the current driver's SHA-256 and reports its default
-  browser revisions in `plan.json`. Verify browser artifacts and platform
-  overrides separately. OS packages installed by Playwright are exempt from
-  checks and audits. Independently installed packages are still in scope.
-- The Testcontainers Java pins in `build.gradle.kts` don't pin the Docker
-  images the library selects at runtime. Review Ryuk and any conditional
-  helpers (such as Alpine for Docker host discovery), including their
-  resolved digests and release dates. `DockerLoginE2ETest` uses host Docker
-  Compose and starts a Socat helper for its exposed service. Compose's
-  accepted `${AIONIFY_IMAGE}` entry is only the application image built by
-  CI; it doesn't cover those helpers.
+  Check Playwright itself. Its browsers and OS packages inherit its cooldown
+  and are exempt from separate checks and audits.
+- `delivery.testcontainers` in `.agents/dependencies.json` records the helper
+  tags selected by Testcontainers and their Docker Hub digests. The scanner
+  checks Ryuk, Alpine for conditional Docker host discovery, and the Socat
+  forwarder used by `DockerLoginE2ETest`. Refresh the list when changing
+  Testcontainers or adding or removing helper use. Review the reported
+  selector changes before refreshing `selectors` from the inventory.
+  The list doesn't configure
+  the tests. For an eligible change, update the actual selector and list
+  together and confirm the affected tests use the intended image.
 - `src/test/resources/application-test.yml` selects local PostgreSQL by a
   Testcontainers JDBC tag. The inventory checks tag alignment with CI and
   E2E. The live scan checks the current tag's digest and age. When changing it, run a
   database-backed test without `AIONIFY_TEST_POSTGRES_URL`; CI's service
   overrides the local selector.
-- `tasks.dockerfileNative` in `build.gradle.kts` uses Micronaut's generated
-  GraalVM build and Wolfi runtime image references. After a plugin or Java
-  update, generate the Dockerfile, inspect both `FROM` lines and check the
-  resolved digests and release evidence in their registries. Run
-  `dockerBuildNative` and `e2eTest` to verify the result.
+- `tasks.dockerfileNative` in `build.gradle.kts` pins the GraalVM builder
+  digest. The scanner checks the Java 25, Oracle Linux 9 release line on
+  GHCR. Update the digest and its `delivery.images` tag together, then run
+  `dockerBuildNative` and `e2eTest`. The default Wolfi runtime image follows
+  Micronaut and needs no separate audit.
 - The GitHub and Jira scripts in `supplements/integrations/` use Tampermonkey's
   `@require` to load the Aionify engine from a pinned commit. The scripts'
   `@downloadURL` and `@updateURL` still point to `main` so Tampermonkey can
@@ -101,9 +100,8 @@ evidence is available.
   compares each pinned ancestor's engine with the index and working copy.
   Run it with the referenced commits available locally.
 
-Apply the same 72-hour minimum to any changed third-party artifacts found
-during these manual checks. Don't use a Java library's release date as evidence
-for an image or browser download it selects.
+Apply the 72-hour minimum to each independently selected third-party image
+using its own registry evidence.
 
 The runner is inventory-only. It can report eligible releases but cannot
 verify candidates, update dependencies, or publish changes. See the

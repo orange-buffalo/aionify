@@ -1,10 +1,12 @@
 """Literal GitHub Actions, Linux x64 tools and Docker Hub digest pins."""
 import functools
+import hashlib
 import http.client
 import json
 import re
 import urllib.parse
 
+import gh_client
 from gh_client import api
 from registry import npm, numeric, request, require, timestamp, utc
 
@@ -16,12 +18,22 @@ SDK = r"\d+(?:\.\d+){0,3}(?:\+\d+)?-tem"
 CATALOG = "https://api.sdkman.io/2/candidates/java/linuxx64/versions/list?current=&installed="
 SHA = r"[0-9a-f]{40}"
 DIGEST = r"sha256:[0-9a-f]{64}"
+GRAAL = "ghcr.io/graalvm/native-image-community"
+GRAAL_TAG = r"(?:(\d+)i\d+-)?(\d+(?:\.\d+){2,4})-(ol\d+)"
+HELPERS = {"alpine": r"\d+\.\d+(?:\.\d+)?", "testcontainers/ryuk": SEMVER,
+           "alpine/socat": r"\d+\.\d+\.\d+\.\d+(?:-r\d+)?"}
+MANIFESTS = ", ".join(("application/vnd.oci.image.index.v1+json",
+                       "application/vnd.docker.distribution.manifest.list.v2+json",
+                       "application/vnd.oci.image.manifest.v1+json",
+                       "application/vnd.docker.distribution.manifest.v2+json"))
 CI_ACTIONS = "orange-buffalo/ci-actions"
 SHARED_BUN = CI_ACTIONS + "/setup-bun"
 SHARED_JAVA = CI_ACTIONS + "/setup-java"
 
 
 def version(text):
+    if re.fullmatch(HELPERS["alpine/socat"], text) and "-r" in text:
+        return numeric(text.replace("-r", "."))
     if text.endswith("-tem"):
         release, _, build = text[:-4].partition("+")
         parts = numeric(release)
@@ -149,6 +161,13 @@ def workflow(path, text, config):
 
 def image(path, text, spec):
     name, suffix = spec["name"], spec.get("suffix", "")
+    if name == GRAAL:
+        tag = re.fullmatch(GRAAL_TAG, spec["tag"])
+        require(tag and tag[1] in (None, tag[2].split(".")[0]), "invalid GraalVM release line")
+        digest = single(rf'^\s*graalImage\.set\("{re.escape(name)}@({DIGEST})"\)\s*$',
+                        text, name)[1]
+        return dict(id="image:" + name, kind="image", name=name, current=tag[2], tag=tag[0],
+                    pinned=digest, paths=[path], agentEdit=True)
     require(re.fullmatch(r"[\w-]+(?:/[\w-]+)?", name) and re.fullmatch(r"[-.\w]*", suffix),
             "invalid image selector")
     pattern = {"postgres": r"\d+\.\d+", "eclipse-temurin": JDK.replace(r"\+", "_")}.get(name, SEMVER)
@@ -201,6 +220,20 @@ def scan(root, config):
             require(path not in old["paths"] and dict(old, paths=[path]) == item,
                     "duplicate or inconsistent image across files")
             old["paths"].append(path)
+    if "testcontainers" in config:
+        helpers = config["testcontainers"]
+        require(re.fullmatch(SEMVER, helpers["version"]) and isinstance(helpers["images"], list)
+                and helpers["images"], "expected Testcontainers version and helper list")
+        for ref in helpers["images"]:
+            name, _, selector = ref.partition(":")
+            require(re.fullmatch(r"[a-z0-9]+(?:[_-][a-z0-9]+)*(?:/[a-z0-9]+(?:[_-][a-z0-9]+)*)?", name),
+                    "expected a public Docker Hub helper name")
+            pattern = HELPERS.get(name, r"\d+\.\d+" if name == "postgres" else SEMVER)
+            match = re.fullmatch(rf"({pattern})@({DIGEST})", selector)
+            key = "image:" + name
+            require(match and key not in images, "invalid or duplicate helper image")
+            images[key] = dict(id=key, kind="image", name=name, suffix="", current=match[1],
+                               pinned=match[2], paths=[], helper=True, agentEdit=True)
     yield from images.values()
 
 
@@ -284,7 +317,7 @@ def tool(key, major=None, archive_pin=True):
     return result
 
 
-def registry_json(host, path, headers):
+def registry_json(host, path, headers, manifest=False):
     # Do not follow redirects or send the short-lived pull token to another host.
     conn = http.client.HTTPSConnection(host, timeout=25)
     try:
@@ -292,8 +325,14 @@ def registry_json(host, path, headers):
         response = conn.getresponse()
         require(response.status == 200 and not response.getheader("Link"),
                 "incomplete Docker registry response")
-        data = json.load(response)
+        raw = response.read()
+        data = json.loads(raw)
         require(isinstance(data, dict), "invalid Docker registry response")
+        if manifest:
+            digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+            require(data.get("schemaVersion") == 2 and response.getheader("Docker-Content-Digest") == digest,
+                    "unverified image manifest")
+            return digest
         return data
     except http.client.HTTPException as exc:
         raise ValueError("invalid Docker registry response") from exc
@@ -301,23 +340,64 @@ def registry_json(host, path, headers):
         conn.close()
 
 
+def pull_headers(repo, ghcr=False):
+    host, service = ("ghcr.io", "ghcr.io") if ghcr else ("auth.docker.io", "registry.docker.io")
+    auth = registry_json(host, f"/token?service={service}&scope=repository:{repo}:pull", {})
+    token = auth["token"]
+    require(isinstance(token, str) and re.fullmatch(r"[\w.~+/-]+=*", token, re.ASCII), "invalid Docker token")
+    return {"Authorization": "Bearer " + token}
+
+
+def graal(item):
+    """Stay on the pinned Java and Oracle Linux lines, excluding muslib and EA variants."""
+    repo = GRAAL.removeprefix("ghcr.io/")
+    headers = pull_headers(repo, ghcr=True)
+    prefix = f"/v2/{repo}"
+    data = registry_json("ghcr.io", prefix + "/tags/list?n=1000", headers)
+    require(data["name"] == repo and isinstance(data["tags"], list), "invalid GraalVM inventory")
+    _, current, os_line = re.fullmatch(GRAAL_TAG, item["tag"]).groups()
+    major = current.split(".")[0]
+    options = [(m[2], tag) for tag in data["tags"] if (m := re.fullmatch(GRAAL_TAG, tag))
+               and m[1] in (None, major) and major == m[2].split(".")[0] and m[3] == os_line]
+    require(options, "missing GraalVM release")
+    latest, tag = max(options, key=lambda pair: numeric(pair[0]))
+    require(sum(v == latest for v, _ in options) == 1, "ambiguous GraalVM release")
+    path = prefix + "/manifests/" + tag
+    digest = registry_json("ghcr.io", path, dict(headers, Accept=MANIFESTS), manifest=True)
+    result = dict(latest=latest, imageTag=tag, identity=digest, source="https://ghcr.io" + path)
+    if digest != item["pinned"] or tag != item["tag"]:
+        # OCI doesn't supply publication dates. Require the exact package version, not a build timestamp.
+        endpoint = "orgs/graalvm/packages/container/native-image-community/versions?per_page=100"
+        try:
+            for page in range(1, 21):
+                rows = json.loads(gh_client.call("api", "--hostname", "github.com", endpoint + f"&page={page}"))
+                for row in rows:
+                    if row["name"] == digest and tag in row["metadata"]["container"]["tags"]:
+                        result["published"] = utc(timestamp(row["created_at"]))
+                        return result
+                if len(rows) < 100:
+                    break
+        except gh_client.GitHubRequestFailed:
+            pass
+        result["missingDate"] = True
+    return result
+
+
 def hub_latest(repo, name, suffix):
     # The Hub search API caps anonymous offsets at 1000. Request the entire
     # public tag list from Registry v2 and fail closed on a paginated reply.
-    auth = registry_json("auth.docker.io", f"/token?service=registry.docker.io&scope=repository:{repo}:pull", {})
-    token = auth["token"]
-    require(isinstance(token, str) and re.fullmatch(r"[\w.~-]+", token, re.ASCII), "invalid Docker token")
-    data = registry_json("registry-1.docker.io", f"/v2/{repo}/tags/list",
-                         {"Authorization": "Bearer " + token})
+    data = registry_json("registry-1.docker.io", f"/v2/{repo}/tags/list", pull_headers(repo))
     require(data["name"] == repo and isinstance(data["tags"], list), "unexpected Docker tag inventory")
-    pattern = r"\d+\.\d+" if name == "postgres" else SEMVER
+    pattern = {"postgres": r"\d+\.\d+", "alpine/socat": HELPERS["alpine/socat"]}.get(name, SEMVER)
     versions = [match[1] for tag in data["tags"]
                 if (match := re.fullmatch(f"({pattern})" + re.escape(suffix), tag))]
     require(versions, "no stable image tag")
-    return max(versions, key=numeric)
+    return max(versions, key=version)
 
 
 def docker(item):
+    if item["name"] == GRAAL:
+        return graal(item)
     name, suffix = item["name"], item["suffix"]
     repo = name if "/" in name else "library/" + name
     if name == "oven/bun":
@@ -327,12 +407,20 @@ def docker(item):
     else:
         latest = hub_latest(repo, name, suffix)
     tag = latest.replace("+", "_") + suffix
-    return dict(latest=latest, **hub_tag(repo, tag))
+    result = dict(latest=latest, **hub_tag(repo, tag))
+    if item.get("helper"):
+        result["installedTag"] = (dict(result) if latest == item["current"]
+                                  else hub_tag(repo, item["current"]))
+    return result
 
 
 def hub_tag(repo, tag):
     url = f"{HUB}/{repo}/tags/{tag}"
     row = json.loads(request(url))
+    if row.get("name") == tag and not row.get("digest"):
+        # Older Docker Hub entries expose only per-platform digests.
+        row["digest"] = registry_json("registry-1.docker.io", f"/v2/{repo}/manifests/{tag}",
+                                      dict(pull_headers(repo), Accept=MANIFESTS), manifest=True)
     require(row["name"] == tag and re.fullmatch(DIGEST, row["digest"]), f"invalid digest {tag}")
     return dict(identity=row["digest"], source=url,
                 published=utc(timestamp(row["tag_last_pushed"])))
@@ -433,7 +521,7 @@ def change(text, item):
 def apply(root, items, config, cutoff):
     files = set()
     for item in items:
-        require(item["status"] == "ready" and (timestamp(item["published"]) <= cutoff
+        require(not item.get("agentEdit") and item["status"] == "ready" and (timestamp(item["published"]) <= cutoff
                 or first_party(item, config)),
                 "unverified delivery pin")
         for path in item["paths"]:

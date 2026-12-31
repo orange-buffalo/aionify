@@ -50,16 +50,10 @@ sources. Example `.agents/dependencies.json`:
 - Omit unused adapters. Use `.` for a root Bun package. `manual` maps exact
   `plan.json` IDs to hold reasons. `groups` contains disjoint lists of IDs
   that must target the same version and be excluded together.
-- The inventory recognizes the pinned Playwright Java installer.
-  It records the command under `acceptedSources` for
-  `install --only-shell chromium` via the test runtime classpath with a
-  literal `testImplementation` pin in the same configured Gradle file.
-  For a reviewed `playwrightConfig` extending `testImplementation`, set
-  `gradle.playwrightWithDeps` to `true` to record the exact
-  `install --with-deps chromium` invocation. Check the Playwright pin and
-  review browser revisions and artifacts. OS packages installed by
-  Playwright are exempt from checks and audits. Independent package
-  installs are still in scope.
+- Check the Playwright dependency in every project. Its browser downloads
+  and OS packages inherit its cooldown, including implicit downloads and
+  `install --with-deps`. Skip separate verification, age checks and audits
+  for those downloads. Check independently installed packages as usual.
 - For a GitHub gate, identify the checks covering builds, suites and packaging.
   Use the actual `workflow name/job name` values. Configure
   `origin` for GitHub.com and authenticate `gh` with PR, check,
@@ -107,44 +101,70 @@ sources. Example `.agents/dependencies.json`:
   time against the image pin and cutoff. Inspect `jdbcTag` in `plan.json`.
   Review image changes together; the runner won't update only one selector.
 
-For a literal Playwright Java pin, live planning verifies the same-version
-driver JAR from Maven Central against Gradle's SHA-256 baseline. See
-`browserDefaults` in `plan.json` for the default revisions. Check platform
-overrides, actual browser bytes and publication dates separately. The
-runner holds an eligible driver upgrade for that review. It doesn't
-install browsers or inspect Playwright-managed OS packages.
+### Testcontainers and native images
 
-Some artifacts are chosen by a tool at runtime. Inventory groups related
-declarations by file and reports a `fingerprint` for `playwright-browsers`,
-`testcontainers-helpers`, `compose-forwarder` and `native-images`. Inspect
-the declarations, controlling versions, generated files and registry
-evidence. When the remaining check is intentionally manual, record the
-exact fingerprint and required check in the policy. For example:
+Extract the actual helper tags from the selected Testcontainers version and
+project overrides once, including conditional helpers. Check which helpers
+the code uses. Record their exact Docker Hub manifest digests, for example:
 
 ```json
 {
-  "reviewedSources": {
-    "build.gradle.kts": {
-      "playwright-browsers": {
-        "fingerprint": "<reviewed fingerprint from inventory>",
-        "check": "Compare the pinned driver's browser revisions and artifact dates."
-      }
-    }
+  "delivery": {
+    "testcontainers": {
+      "version": "2.0.5",
+      "selectors": "<fingerprint from inventory after checking the list>",
+      "images": [
+        "testcontainers/ryuk:0.14.0@sha256:<64 hex digits>",
+        "alpine:3.17@sha256:<64 hex digits>",
+        "alpine/socat:1.7.4.3-r0@sha256:<64 hex digits>"
+      ]
+    },
+    "images": [
+      {"path": "build.gradle.kts", "name": "ghcr.io/graalvm/native-image-community", "tag": "25i6-25.0.5.1-ol9"}
+    ]
   }
 }
 ```
 
-Check these entries on full audits and before changing the controlling
-tool. Re-run inventory on the candidate. Matching entries appear under
-`manualSources`, never as automatically verified. Moving a declaration
-down a few lines doesn't reopen the question. A new path, changed pin,
-installer or matching declaration does. Compose forwarders also track the
-Testcontainers declarations in configured Gradle files. Native images track
-the `tasks.dockerfileNative` block, Micronaut plugin declarations and the
-configured SDKMAN pin. Remove obsolete records. Never
-copy fingerprints blindly, waive a registry failure or accept a new
-artifact by refreshing the record. Inspect indirect behavior outside
-these literal patterns separately.
+Omit unused entries. Include Socat for exposed Compose services. Add other
+reviewed public Docker Hub helpers with numeric `x.y.z` tags and exact
+digests to the same list (for example `testcontainers/sshd` for host port
+exposure). Keep private names out of this public registry lookup. Refresh
+the list when changing the library, configuration or code that selects
+helpers. The list records what runs; it doesn't override the library.
+Inventory recognizes literal core Gradle pins, `ComposeContainer` imports
+with `withExposedService`, and simple `testcontainers.properties` overrides.
+Review the selector paths under `Refresh Testcontainers helper list` and
+save its `fingerprint` in `delivery.testcontainers.selectors` after checking
+the list. Changes to recognized selection sites, classpath properties or CI
+overrides reopen this check. Review other mechanisms, including dynamic
+selectors or environment overrides outside the repo, when changing them.
+`scan` compares installed tags and the highest stable tags, including
+four-part Socat releases with numeric `-r` revisions, by digest and age.
+
+Micronaut-selected native defaults inherit the plugin's cooldown. Check
+explicit overrides separately. For a literal `graalImage.set` digest use
+the corresponding release tag above, matching the Java and Oracle Linux
+lines. The scanner compares the public OCI manifest with the pin. A new
+digest requires an exact GitHub Packages timestamp via authenticated `gh`
+with `read:packages`. Missing evidence defers it; build time doesn't qualify.
+
+Eligible helper and builder changes appear in `agentUpdates`. They aren't
+auto-applied or eligible for alignment groups. `verify` covers only the
+automatic subset. If there is none, or if `run` finds any eligible image
+requiring edits, the runner returns `agent-updates-required` before writing
+any candidate. On an authorized `run`, continue manually with all eligible
+items in this report's `plan.json`, using the same base and cutoff. If the
+base changed or manual edits are out of scope, report the pending work.
+For each eligible image, investigate any change of digest at the same tag,
+confirm the publisher and verify the new identity. For a new tag or pin,
+change the actual selector (for example a classpath `testcontainers.properties`
+override or the builder digest) and tracking entry together. Verify the
+resolved image, run affected tests and rescan. Remove obsolete records.
+Complete the configured gate and authorized delivery for the whole batch.
+For unsupported selectors, `reviewedSources` can still map a path and
+source kind to a reviewed `fingerprint` and nonempty `check`. Matching
+entries appear in `manualSources`; changed declarations require review.
 
 ## Baselines and coverage
 

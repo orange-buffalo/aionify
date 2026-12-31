@@ -177,7 +177,14 @@ def decide(item, cutoff, policy, observations=None):
         if (v == current and item.get("pinned") and item["pinned"] != item["identity"]
                 and item["kind"] != "image"):
             raise ValueError("published identity changed for pinned version")
-        if v == current and not item.get("legacy") and (not delivery or item.get("pinned") == item["identity"]):
+        if item.get("missingDate"):
+            raise ValueError("cannot date the new GHCR digest; check read:packages access")
+        if item.get("helper") and v != current and (
+                item["installedTag"]["identity"] != item["pinned"]
+                or timestamp(item["installedTag"]["published"]) > cutoff):
+            status = "audit"
+            item["reason"] = "installed helper tag changed or is still cooling"
+        elif v == current and not item.get("legacy") and (not delivery or item.get("pinned") == item["identity"]):
             status = "current"
         elif item["id"] in policy.get("manual", {}):
             status = "audit"
