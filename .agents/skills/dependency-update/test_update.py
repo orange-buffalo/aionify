@@ -142,6 +142,75 @@ class Gates(unittest.TestCase):
         line = updated
         self.assertEqual("unknown", lookup(600, "c")["status"])
 
+    def test_first_party_release_skips_both_clocks_only_after_verification(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        path = root / "ci.yml"
+        repo = "owner/tools"
+        config = {"actions": [repo], "workflows": [path.name], "firstPartyActions": {repo: 15}}
+        path.write_text(f"      - uses: {repo}/setup@{'a' * 40} # v1.0.0\n")
+        rows = [dict(tag_name="v1.1.0", published_at=registry.utc(199), draft=False,
+                     prerelease=False, immutable=False, html_url="https://example.org")]
+
+        def lookup(owner=15, name=repo, fork=False, sha="b"):
+            item, = pins.scan(root, config)
+            tag = {"object": dict(type="commit", sha=sha * 40)}
+            metadata = dict(full_name=name, owner=dict(id=owner), fork=fork)
+            with patch.object(pins, "api", side_effect=map(json.dumps, [rows, tag, metadata])), \
+                    patch.object(registry.time, "time", return_value=200):
+                return registry.decide(item, 100, {"delivery": config}, {})
+
+        for row in (lookup(owner=16), lookup(name="other/tools"), lookup(fork=True)):
+            self.assertEqual("unknown", row["status"])
+        ready = lookup()
+        self.assertEqual("ready", ready["status"])
+        external = dict(config, firstPartyActions={})
+        with self.assertRaisesRegex(ValueError, "unverified"):
+            pins.apply(root, [ready], external, 100)
+        pins.apply(root, [ready], config, 100)
+        self.assertEqual("current", lookup()["status"])
+        self.assertEqual("unknown", lookup(sha="c")["status"])
+        path.write_text(f"      - uses: {repo}/setup@{'a' * 40} # v1.0.0\n")
+        config.pop("firstPartyActions")
+        self.assertEqual("cooling", lookup()["status"])
+
+    def test_shared_setup_keeps_tool_pins_and_updates_only_the_verified_pair(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (root / ".sdkmanrc").write_text("java=25.0.5+8-tem\n")
+        path = root / "ci.yml"
+        config = {"actions": [pins.CI_ACTIONS], "workflows": [path.name], "sdkman": True,
+                  "firstPartyActions": {pins.CI_ACTIONS: 15}}
+        java = f"      - uses: {pins.SHARED_JAVA}@{'a' * 40} # v1.0.0\n"
+        bun = (f"      - uses: {pins.SHARED_BUN}@{'a' * 40} # v1.0.0\n"
+               '        with:\n          bun-version: "1.5.0"\n'
+               f'          bun-sha256: "{"b" * 64}"\n')
+
+        def scan(text, **override):
+            path.write_text(text)
+            return {i["id"]: i for i in pins.scan(root, dict(config, **override))}
+
+        self.assertEqual({"tool:java", "action:" + pins.SHARED_JAVA}, scan(java).keys())
+        self.assertEqual({"tool:bun", "action:" + pins.SHARED_BUN}, scan(bun, sdkman=False).keys())
+        for text in (java + bun, bun.replace("- uses:", "- name: Setup Bun\n        uses:") + java):
+            rows = scan(text)
+            self.assertEqual("25.0.5+8-tem", rows["tool:java"]["current"])
+            item = rows["tool:bun"]
+            release = dict(latest="1.6.0", identity="sha256:" + "c" * 64, published=registry.utc(199))
+            with patch.object(pins, "discover", return_value=release):
+                self.assertEqual("cooling", registry.decide(item, 100, {"delivery": config})["status"])
+                self.assertEqual("ready", registry.decide(item, 200, {"delivery": config})["status"])
+            with self.assertRaisesRegex(ValueError, "stale"):
+                pins.change(text.replace("b" * 64, "d" * 64), item)
+            pins.apply(root, [item], config, 200)
+            self.assertEqual(text.replace("b" * 64, "c" * 64).replace("1.5.0", "1.6.0"), path.read_text())
+        for text in (bun + bun, bun.split("          bun-sha256")[0], bun.replace("b" * 64, "x"),
+                     bun.replace("        with:", "      - run: other\n        with:"),
+                     bun + '          bun-version: "1.2.3"\n', java + bun.replace("v1.0.0", "v1.0.1"),
+                     java + bun.replace("a" * 40, "d" * 40)):
+            with self.assertRaises(ValueError):
+                scan(text)
+        with self.assertRaisesRegex(ValueError, "sdkman"):
+            scan(java, sdkman=False)
+
     def test_new_digest_on_same_version_must_cool(self):
         old, new = "sha256:" + "1" * 64, "sha256:" + "2" * 64
         text = '// PostgreSQL 18.7-bookworm;\n"postgres@' + old + '"'

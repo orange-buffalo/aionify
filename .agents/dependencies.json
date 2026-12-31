@@ -16,11 +16,15 @@
       "docker/login-action",
       "gradle/actions",
       "mikepenz/action-junit-report",
-      "oven-sh/setup-bun"
+      "orange-buffalo/ci-actions"
     ],
+    "firstPartyActions": {"orange-buffalo/ci-actions": 4532247},
     "images": [
       {"path": ".github/workflows/ci.yml", "name": "postgres", "reviewMajor": true},
       {"path": "src/test/resources/docker-compose-e2e.yml", "name": "postgres", "reviewMajor": true}
     ]
-  }
+  },
+  "groups": [
+    ["action:orange-buffalo/ci-actions/setup-java", "action:orange-buffalo/ci-actions/setup-bun"]
+  ]
 }

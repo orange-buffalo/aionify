@@ -22,9 +22,14 @@ how to capture Playwright screenshots alongside functional tests.
 ## Dependency maintenance
 
 Use the [dependency-update skill](../.agents/skills/dependency-update/SKILL.md)
-for manual updates. Review the exact package releases and any new transitive
-dependencies against the 72-hour minimum before updating the lock. Normal
+for manual updates. Check third-party packages and new transitive dependencies
+against the 72-hour minimum before updating the lock. Normal
 Gradle builds install the existing Bun lock without rewriting it.
+
+CI uses [ci-actions](https://github.com/orange-buffalo/ci-actions) to install
+the JDK from `.sdkmanrc` and verify Bun against the workflow's SHA-256.
+Pin both actions to the same release commit. Verified first-party releases
+can be used immediately. The 72-hour minimum still applies to Bun and Temurin.
 
 To list covered dependencies locally, then check release eligibility against
 public registries (the scan requires an authenticated GitHub CLI):

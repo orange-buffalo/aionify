@@ -16,6 +16,9 @@ SDK = r"\d+(?:\.\d+){0,3}(?:\+\d+)?-tem"
 CATALOG = "https://api.sdkman.io/2/candidates/java/linuxx64/versions/list?current=&installed="
 SHA = r"[0-9a-f]{40}"
 DIGEST = r"sha256:[0-9a-f]{64}"
+CI_ACTIONS = "orange-buffalo/ci-actions"
+SHARED_BUN = CI_ACTIONS + "/setup-bun"
+SHARED_JAVA = CI_ACTIONS + "/setup-java"
 
 
 def version(text):
@@ -76,6 +79,18 @@ def sdkman_release(major):
                 published=release["published"], source=release["source"])
 
 
+def shared_bun(text):
+    # Bind the two inputs to this action, not another step or job.
+    step = single(rf'^      (?:- |  )uses: {re.escape(SHARED_BUN)}@{SHA} # v{SEMVER}\n'
+                  r'        with:\n'
+                  rf'          bun-version: "({SEMVER})"\n'
+                  r'          bun-sha256: "([a-f0-9]{64})"$(?!\n(?: *\n)* {8,}\S)',
+                  text, "shared Bun step")
+    for field in ("bun-version", "bun-sha256"):
+        single(rf"^ +{field}:", text, field)
+    return step
+
+
 def workflow(path, text, config):
     # Explicitly narrow grammar: unsupported step shapes must be reviewed.
     actions = {}
@@ -90,7 +105,21 @@ def workflow(path, text, config):
         require(repo in config["actions"], f"unconfigured action {repo}")
         item = dict(id="action:" + name, kind="action", name=name, repo=repo,
                     current=current, pinned=sha, paths=[path])
+        owners = config.get("firstPartyActions", {})
+        if repo in owners:
+            require(type(owners[repo]) is int and owners[repo] > 0, "expected GitHub owner ID")
+            item["ownerId"] = owners[repo]
+        if repo == CI_ACTIONS:
+            require(name in (SHARED_BUN, SHARED_JAVA) and sha, "expected a pinned shared setup action")
+            if name == SHARED_JAVA:
+                require(config.get("sdkman") is True, "shared Java requires delivery.sdkman")
+            else:
+                require(name not in actions, "duplicate shared Bun setup")
+                step = shared_bun(text)
+                yield dict(id="tool:bun", kind="tool", name="bun", current=step[1],
+                           pinned="sha256:" + step[2], paths=[path], sharedBun=True)
         require(actions.setdefault(name, item) == item, f"inconsistent {name}")
+    require(not (SHARED_BUN in actions and "oven-sh/setup-bun" in actions), "mixed Bun setup")
     yield from actions.values()
     for key, owner, pattern in (("bun", "oven-sh/setup-bun", SEMVER),
                                 ("java", "actions/setup-java", JDK)):
@@ -158,6 +187,10 @@ def scan(root, config):
                 old["paths"].append(path)
     repos = {i["repo"] for i in found.values() if i["kind"] == "action"}
     require(repos == set(config.get("actions", [])), "missing configured action")
+    owners = config.get("firstPartyActions", {})
+    require(isinstance(owners, dict) and owners.keys() <= repos, "unknown first-party action")
+    shared = [i for i in found.values() if i.get("repo") == CI_ACTIONS]
+    require(len({(i["current"], i["pinned"]) for i in shared}) <= 1, "inconsistent shared setup release")
     yield from found.values()
     images = {}
     for spec in config.get("images", []):
@@ -195,8 +228,20 @@ def action(item):
     require(obj["type"] == "commit" and re.fullmatch(SHA, obj["sha"]), "invalid action ref")
     if row.get("immutable") and re.fullmatch(SHA, row["target_commitish"]):
         require(row["target_commitish"] == obj["sha"], "release and tag disagree")
-    return dict(latest=latest, source=row["html_url"], published=utc(timestamp(row["published_at"])),
-                identity=obj["sha"], mutable=not row.get("immutable"))
+    result = dict(latest=latest, source=row["html_url"], published=utc(timestamp(row["published_at"])),
+                  identity=obj["sha"], mutable=not row.get("immutable"))
+    if "ownerId" in item:
+        metadata = json.loads(api(base))
+        require(metadata["full_name"] == repo and metadata["owner"]["id"] == item["ownerId"]
+                and metadata["fork"] is False, "cannot verify first-party action ownership")
+        result["verifiedOwnerId"] = item["ownerId"]
+    return result
+
+
+def first_party(item, config):
+    owner = config.get("firstPartyActions", {}).get(item.get("repo"))
+    return (item["kind"] == "action" and type(owner) is int and owner > 0
+            and owner == item.get("verifiedOwnerId"))
 
 
 def jdk_url(v):
@@ -335,6 +380,11 @@ def change(text, item):
         text, count = re.subn(rf"^( *(?:- +)?uses: +){re.escape(name+'@'+before)}$",
                               rf"\g<1>{name}@{target} # v{new}", text, flags=re.M)
         require(count, "stale action pin")
+    elif item.get("sharedBun"):
+        step = shared_bun(text)
+        require((step[1], "sha256:" + step[2]) == (old, pin), "stale shared Bun inputs")
+        require(re.fullmatch(DIGEST, target) and re.fullmatch(SEMVER, new), "invalid Bun release")
+        text = text[:step.start(1)] + new + text[step.end(1):step.start(2)] + target[7:] + text[step.end(2):]
     elif item["kind"] == "image":
         suffix = item["suffix"]
         if item["digestOnly"]:
@@ -363,7 +413,8 @@ def change(text, item):
 def apply(root, items, config, cutoff):
     files = set()
     for item in items:
-        require(item["status"] == "ready" and timestamp(item["published"]) <= cutoff,
+        require(item["status"] == "ready" and (timestamp(item["published"]) <= cutoff
+                or first_party(item, config)),
                 "unverified delivery pin")
         for path in item["paths"]:
             file = root / path
