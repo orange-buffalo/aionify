@@ -57,6 +57,7 @@ Project documentation is organized as follows:
 - At task start use `self-adjust`: match the local learning log and shared lessons to the planned work. Apply relevant checks before coding.
 - For behavior changes and test reviews use `coverage-review` before implementation and before handoff. Include the risk map, coverage delta and unverified outcomes in Standards and Spec review inputs. Require specific regression evidence, not a passing count.
 - On confirmed findings, corrections or repeated friction use `self-learning` and `self-adjust` to fix the cause, verify prevention and identify portable lessons. Revisit findings after review. Keep private evidence local.
+- Use `privacy-review` before committing, pushing, opening or editing a PR and publishing artifacts. Check staged content, outgoing history and publication text. Resolve blockers and review ambiguous findings without quoting sensitive data.
 <!-- /bootstrap:quality -->
 
 ## Build and test commands

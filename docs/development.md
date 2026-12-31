@@ -19,6 +19,13 @@ writing, learning, UI, and dependency skills in `.agents/skills/`. OpenCode
 review roles are in `.opencode/agents/`. [UI review](ui-review.md) explains
 how to capture Playwright screenshots alongside functional tests.
 
+Before sharing changes, use the [privacy review skill](../.agents/skills/privacy-review/SKILL.md)
+to check staged files, outgoing commits, and publication text. To scan staged files:
+
+```sh
+python3 -IB .agents/skills/privacy-review/scan.py --staged
+```
+
 ## Dependency maintenance
 
 Use the [dependency-update skill](../.agents/skills/dependency-update/SKILL.md)
