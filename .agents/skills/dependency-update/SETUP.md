@@ -9,7 +9,14 @@ See `SKILL.md` for manual review and the decision protocol.
 ## Onboard once
 
 Use Linux, Python 3.11+, Git with a commit identity, the project's pinned
-tools and a trusted checkout. Inventory direct pins and build inputs first.
+tools and a trusted checkout. Check `status` and preserve pending work.
+Run `inventory` from the root even before the policy exists. It identifies
+missing configuration and potential sources without contacting registries.
+Compare it with the real build, test and delivery files. Follow the coverage
+and runner follow-up procedure in `SKILL.md` for gaps or failures.
+For live eligibility without a build gate, set `"gate":{"type":"inventory-only"}`
+with the real `base` and reviewed inputs. This allows `scan`, never
+`verify`, `run` or `resume`. Scanning contacts registries and writes reports.
 These adapters query public npm, Maven Central, the Gradle Plugin Portal,
 official Gradle endpoints, GitHub and Docker Hub. Only configure public projects using those
 sources. Example `.agents/dependencies.json`:
@@ -119,7 +126,21 @@ sources. Example `.agents/dependencies.json`:
 
 For Java and JVM builds using SDKMAN, use one `java=<exact-candidate>-tem` line in
 the root `.sdkmanrc`. Use the approved Java major, not a floating alias.
-Run `sdk env install` when missing, then `sdk env` in each shell. Configure
+In each build shell and after changing the pin, run from the repository root:
+
+```sh
+JAVA_HOME="$(python3 -B .agents/skills/dependency-update/jdk.py)" || exit 1
+export JAVA_HOME PATH="$JAVA_HOME/bin:$PATH"
+java -version
+./gradlew --version  # Gradle projects: check launcher and daemon JVMs
+```
+
+The helper and local runner automatically use `sdk install java` for the
+exact missing candidate. They require SDKMAN at `$SDKMAN_DIR` or
+`$HOME/.sdkman`. Set `SDKMAN_DIR` before isolating HOME. For projects
+without the helper, initialize SDKMAN, run `sdk env install` and `sdk env`
+after reviewing the file. Resolve installation errors before building;
+never substitute another JDK or relax the project's version check. Configure
 the IDE to use that same JDK. For Gradle remove Foojay and competing daemon
 JVM pins. Set these in `gradle.properties`:
 
@@ -155,8 +176,7 @@ release using the SDKMAN broker redirect, without following it. Cool the
 later of release publication and exact JDK asset update. Defer mismatches.
 Group the normalized upstream version with any corresponding JRE image.
 Only `.sdkmanrc` changes for the JDK. The SDKMAN installer itself is a
-separate unpinned download. Local runner builds require the selected JDK
-already installed, including the new candidate for a local post-update gate.
+separate unpinned download. Inventory and scan do not install a JDK.
 
 The unpinned SDKMAN installer is accepted for the exact GitHub Actions
 command above. Inventory records it in `acceptedSources` instead of
@@ -191,7 +211,34 @@ and reusable workflows directly; the scanner does not evaluate workflow YAML.
 
 ## Actions, Linux x64 tools and Docker Hub
 
-Add `delivery` to the policy, e.g.:
+### Adopt existing sources
+
+1. Match inventory locations to workflow and composite `uses:` lines, job
+   containers and services, Dockerfile stages, Compose, Jib and test fixtures.
+   Merge the keys below into `delivery`, preserving existing adapters and
+   groups. Include every workflow path and public action repository, even
+   when several steps use the same action. For `owner/repo/subpath`, list
+   `owner/repo`. Review setup actions against the supported tool syntax below.
+2. For a moving ref like `actions/checkout@v7`, use authenticated `gh api
+   repos/actions/checkout/git/ref/tags/v7` and the exact release tag to
+   establish the same commit, following annotated tags. Check release dates
+   and mutable tag observations below. Once verified, replace the alias with
+   `actions/checkout@<full commit> # vX.Y.Z`. Never guess a patch version.
+3. For `postgres:17`, inspect the Docker Hub `library/postgres` tag metadata
+   to match the manifest digest, variant and exact numeric tag. Check the
+   exact tag's push time. Once verified, use `postgres:17.X@sha256:<digest>`.
+   List each file containing that selector in `images` (including workflow
+   YAML). Identical pins and options across files update together. Keep
+   `reviewMajor:true` for data migrations.
+4. If identity, age or compatibility is unclear, leave that source for manual
+   review. Keep unsupported files out of the adapter until migrated. Track
+   dynamic references, private registries and computed downloads explicitly.
+   Run `inventory` again and compare `inventory.json` IDs **and paths** with
+   the real inputs. Run `scan` for approved public sources and inspect
+   `plan.json` for `action:` and `image:` IDs. Verify the candidate and
+   relevant CI jobs before claiming full integration.
+
+Example policy fragment:
 
 ```json
 {

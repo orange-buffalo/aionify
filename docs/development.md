@@ -26,15 +26,25 @@ for manual updates. Review the exact package releases and any new transitive
 dependencies against the 72-hour minimum before updating the lock. Normal
 Gradle builds install the existing Bun lock without rewriting it.
 
-To inspect the Bun dependencies and the pinned JDK locally:
+To list covered dependencies locally, then check release eligibility against
+public registries (the scan requires an authenticated GitHub CLI):
 
 ```sh
 python3 -B .agents/skills/dependency-update/update.py inventory
+python3 -B .agents/skills/dependency-update/update.py scan
 ```
 
-The runner reports uncovered inputs separately. Review Gradle dependencies,
-GitHub Actions, CI tools, and container images manually. The repository's
-runner configuration is inventory-only: it has no build gate, schedule, or
-publication setup. Before enabling automated updates, follow the
-[runner setup guide](../.agents/skills/dependency-update/SETUP.md) to review
-the Gradle verification baseline and configure CI and delivery coverage.
+The inventory covers frontend packages, the SDKMAN JDK, CI actions and Bun,
+and the shared PostgreSQL image pin in CI and E2E Compose. When adding a build
+or test input, check that its ID and file paths appear in the inventory.
+
+Review Gradle dependencies and the wrapper manually until a strict verification
+baseline is in place. Also review the Playwright browser download, the local
+Testcontainers PostgreSQL URL, and the native-image build and runtime images
+that Micronaut selects. Compose's `${AIONIFY_IMAGE}` is the application image
+under test, not a third-party dependency.
+
+The runner is inventory-only. It can report eligible releases but cannot
+verify candidates, update dependencies, or publish changes. See the
+[runner setup guide](../.agents/skills/dependency-update/SETUP.md) before
+expanding coverage or configuring automation.

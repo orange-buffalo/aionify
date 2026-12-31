@@ -3,6 +3,11 @@ name: dependency-update
 description: Review dependency updates, release age, graph integrity and CI evidence, or operate the opt-in dependency runner.
 ---
 
+## Aionify coverage
+
+See [Dependency maintenance](../../../docs/development.md#dependency-maintenance)
+for covered inputs, manual checks, and how to check coverage for new inputs.
+
 ## Scope and authorization
 
 Use manual review by default, including for a full dependency update. For a
@@ -16,6 +21,32 @@ commit, push, open or merge a PR, apply fixes, exclude updates or retry.
 Use `run` or `resume` only with explicit authorization for automation and
 its effects, including any scheduled use. If the scope is unclear, stop
 before the action. Never mix manual edits with an active automated update.
+
+## Coverage and runner follow-up
+
+At setup and on full reviews, compare the offline inventory with the actual
+inputs even before a build gate exists. Check `status` first and preserve
+pending requests. Use the Actions and image adoption steps in `SETUP.md`.
+Resolve supported gaps within scope and check the inventory again.
+
+- **Incomplete dependency coverage:** say this prominently as soon as a gap
+  appears. Name files, lines or IDs, reasons and missing checks. Include
+  manual findings, `extensionsNeeded` and `unknownSources`, even on success,
+  no updates or a pause. For unresolved gaps use the interactive question
+  tool to offer a separate session to finish integration and verify coverage,
+  or defer.
+- **Runner failure:** for exceptions such as `ValueError`, unexpected exits
+  or missing results, give the phase, report ID and impact. No eligibility
+  result does not mean zero updates. Separately ask via the question tool
+  whether to start a follow-up session to reproduce and fix the local runner
+  and its shared source where applicable, add a regression test and verify
+  both, or defer. Distinguish external outages and normal gate decisions.
+
+Handle each choice once, including both when `followUps` contains both.
+Older runners and manual reviews may have no such field. If unattended or
+interactive tools are unavailable, highlight the pending choices and give
+a sanitized handoff for the next interactive session. Continue independent
+manual checks. Never restart automation to recover a missing result.
 
 ## Manual review
 
@@ -77,8 +108,9 @@ architecture requires compatibility review; never bump labels automatically.
 
 ### Java builds
 
-Use SDKMAN with a single root `.sdkmanrc` Temurin pin. Run `sdk env install`
-when needed and `sdk env` before building. Verify that Gradle and CI use
+Use SDKMAN with a single root `.sdkmanrc` Temurin pin. Before building,
+automatically install and activate that exact JDK from the repository root
+as shown in `SETUP.md`. Repeat after changing the pin. Verify that Gradle and CI use
 that JDK without a second CI pin. See `SETUP.md` for setup and migration.
 Check the highest stable build on the pinned Java line against the SDKMAN
 catalogue and broker, Adoptium release and exact asset dates. Apply the same
@@ -135,8 +167,8 @@ instructions.
 - Exit 0: `inventory`, `scanned`, `verified`, `no-updates`, `excluded` or
   `merged`. Only `merged` reports integration. Check the result against the
   reported `merged` commit and, for a PR, its actual state, base and `head`.
-- Exit 1 with `blocked`, an unexpected exit or missing summary: report and
-  stop. Do not infer that publication had no effect.
+- Exit 1 with `blocked`, an unexpected exit or missing summary: stop the
+  runner workflow and apply the follow-up procedure. Check publication state.
 - Exit 2 **with** `investigation-required`: the process has exited. Follow
   the request checks below; exit 2 alone is not a handoff.
 

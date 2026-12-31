@@ -17,6 +17,7 @@ import bun
 import gh_client
 import gradle
 import investigate
+import jdk
 import pins
 import progress
 import sources
@@ -58,11 +59,7 @@ def builder(cache, folder, sdkman_root=None):
                    JAVA_TOOL_OPTIONS="-Duser.home=" + str(cache),
                    BUN_INSTALL_CACHE_DIR=str(cache / "bun"), **extra)
         if sdkman_root is not None:
-            candidate = pins.sdkman_pin((sdkman_root / ".sdkmanrc").read_text())["current"]
-            sdk = Path(os.environ.get("SDKMAN_DIR", Path.home() / ".sdkman"))
-            home = Path(os.environ.get("SDKMAN_CANDIDATES_DIR", sdk / "candidates")) / "java" / candidate
-            require(home.is_absolute() and (home / "bin/java").is_file(),
-                    f"install SDKMAN java {candidate} before local verification")
+            home = jdk.ensure(sdkman_root)
             env.update(JAVA_HOME=str(home), PATH=str(home / "bin") + os.pathsep + env["PATH"])
         if args[0] == "./gradlew":
             gradle.seed_distribution(cwd, cache / "gradle")
@@ -242,7 +239,10 @@ def workflow(mode, policy, state, folder, report, response=None):
         report["pins"] = len(items)
         return "inventory"
     gate, base = policy["gate"], policy["base"]
-    require(gate["type"] in ("github", "local"), "configure a build gate")
+    if gate["type"] == "inventory-only" and mode != "scan":
+        report["diagnostic"] = "Inventory-only policy: use inventory or scan. Verification and automation need a build gate."
+        return "blocked"
+    require(gate["type"] in ("github", "local", "inventory-only"), "configure a build gate")
     delivery = policy.get("delivery", {})
     if (gate["type"] == "github" or delivery.get("workflows") or delivery.get("sdkman") or "gradle" in policy
             or any(i["name"] in ("oven/bun", "eclipse-temurin") for i in delivery.get("images", []))):
@@ -414,7 +414,11 @@ def main():
 
 def perform(mode, state, folder, report, response=None):
     try:
-        policy = json.loads(Path(POLICY).read_text())
+        if mode == "inventory" and not os.path.lexists(POLICY):
+            sources.record(report, POLICY, "missing dependency policy")
+            policy = {}
+        else:
+            policy = json.loads(Path(POLICY).read_text())
         report["status"] = workflow(mode, policy, state, folder, report, response)
     except Exception as exc:
         with (folder / "error.log").open("w") as log:
@@ -422,8 +426,18 @@ def perform(mode, state, folder, report, response=None):
             if isinstance(exc, subprocess.CalledProcessError):
                 print(exc.stderr, file=log)
         report.update(status="blocked", error=type(exc).__name__)
+    followups = []
     if report.get("extensionsNeeded") or report.get("unknownSources"):
-        report["notice"] = "Incomplete dependency coverage. Review reported sources and schedule adapter extensions."
+        report["notice"] = "Incomplete dependency coverage. Some sources were not checked. See SETUP.md for integration."
+        followups.append("complete-coverage")
+    if report.get("error") == "ProvisioningError":
+        report["diagnostic"] = "SDKMAN could not prepare the pinned JDK. Check SDKMAN and the exact candidate."
+    elif report.get("error") and report["error"] not in (
+            "GitHubAuthRequired", "GitHubRequestFailed", "CalledProcessError", "TimeoutExpired"):
+        followups.append("investigate-local-and-shared-runner")
+    if followups:
+        report["followUps"] = followups
+        event("dependency follow-up needed", followUps=followups)
     save(folder / "summary.json", report)
     event(report["status"])
     brief = {k: v for k, v in report.items() if k != "active"}

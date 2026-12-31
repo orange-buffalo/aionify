@@ -15,6 +15,7 @@ import gh_client
 import github
 import gradle
 import investigate
+import jdk
 import pins
 import progress
 import registry
@@ -62,13 +63,30 @@ class Gates(unittest.TestCase):
         (root / ".sdkmanrc").write_text("java=25.0.4-tem\n")
         home = root / "java/25.0.4-tem"
         (home / "bin").mkdir(parents=True)
-        (home / "bin/java").touch()
-        with patch.dict(os.environ, SDKMAN_CANDIDATES_DIR=str(root)):
+        for tool in ("java", "javac"):
+            (home / "bin" / tool).touch(mode=0o755)
+        init = root / "bin/sdkman-init.sh"
+        init.parent.mkdir()
+        init.write_text('''sdk() {
+    [[ "$*" == "install java 25.0.5.1+2-tem" && ! -e .sdkmanrc && -z "$GH_TOKEN" ]] || return 1
+    read answer
+    [[ "$answer" == n ]] || return 1
+    local bin="$SDKMAN_CANDIDATES_DIR/java/$3/bin"
+    mkdir -p "$bin"
+    touch "$bin/java" "$bin/javac"
+    chmod +x "$bin/java" "$bin/javac"
+}
+''')
+        with patch.dict(os.environ, SDKMAN_DIR=str(root), SDKMAN_CANDIDATES_DIR=str(root), GH_TOKEN="secret"):
             run = update.builder(root, root, root)
             run(["sh", "-c", 'echo "$JAVA_HOME ${PATH%%:*}"'], root, {})
             self.assertEqual(f"{home} {home}/bin\n", (root / "build.log").read_text())
             (root / ".sdkmanrc").write_text("java=25.0.5.1+2-tem\n")
-            with self.assertRaisesRegex(ValueError, "install SDKMAN"):
+            run(["sh", "-c", 'echo "$JAVA_HOME"'], root, {})
+            self.assertEqual(str(root / "java/25.0.5.1+2-tem"), (root / "build.log").read_text().splitlines()[-1])
+            init.write_text("sdk() { return 0; }\n")
+            (root / ".sdkmanrc").write_text("java=25.0.6-tem\n")
+            with self.assertRaises(jdk.ProvisioningError):
                 run(["true"], root, {})
 
     def test_gh_required_before_any_lookup(self):
@@ -392,6 +410,44 @@ class Workflow(unittest.TestCase):
         self.assertEqual(result["status"], "inventory")
         self.assertEqual(self.inventory("scan")["status"], "blocked")
 
+    def test_adopt_workflow_and_shared_image_before_configuring_a_build_gate(self):
+        workflow = ".github/workflows/check.yml"
+        paths = [workflow, "compose.yml"]
+        Path(workflow).parent.mkdir(parents=True)
+        Path(workflow).write_text("- uses: actions/checkout@v7\nimage: postgres:17\n")
+        Path("compose.yml").write_text("image: postgres:17\n")
+        Path(update.POLICY).unlink()
+        gaps = self.inventory()
+        self.assertEqual(["complete-coverage"], gaps["followUps"])
+        self.assertEqual(gaps["notice"], self.status()["notice"])
+        self.assertTrue({"missing dependency policy", "GitHub Actions", "unmanaged image",
+                         "unconfigured or unsupported action"} <= {g["source"] for g in gaps["extensionsNeeded"]})
+        image = "image: postgres:17.1@sha256:" + "b" * 64 + "\n"
+        Path(workflow).write_text("- uses: actions/checkout@v7.0.0\n" + image)
+        Path("compose.yml").write_text(image)
+        delivery = dict(workflows=[workflow], actions=["actions/checkout"],
+                        images=[dict(name="postgres", path=path, reviewMajor=True) for path in paths])
+        policy = dict(base="main", gate=dict(type="inventory-only"), delivery=delivery)
+        update.save(Path(update.POLICY), policy)
+        self.assertNotIn("followUps", self.inventory())
+        with patch.object(gh_client, "authenticate"), patch.object(pins, "discover", side_effect=[
+                dict(latest="7.0.1", identity="a" * 40, published=registry.utc(1)),
+                dict(latest="17.2", identity="sha256:" + "c" * 64, published=registry.utc(1))]):
+            self.assertEqual("scanned", update.workflow("scan", policy, self.folder.parent, self.folder, self.report))
+        self.assertEqual({"ready": 2}, self.report["counts"])
+        for mode in ("verify", "run"):
+            result = self.inventory(mode)
+            self.assertEqual("blocked", result["status"])
+            self.assertIn("build gate", result["diagnostic"])
+            self.assertNotIn("followUps", result)
+        items = json.loads((self.folder / "plan.json").read_text())
+        self.assertEqual(set(paths), pins.apply(Path.cwd(), items, delivery, 10))
+        for path in paths:
+            self.assertIn("postgres:17.2@sha256:" + "c" * 64, Path(path).read_text())
+        Path("compose.yml").write_text(image)
+        with self.assertRaisesRegex(ValueError, "inconsistent image"):
+            list(pins.scan(Path.cwd(), delivery))
+
     def test_playwright_acceptance_requires_pin_and_matching_install(self):
         path = "build.gradle.kts"
         build = '''testImplementation("com.microsoft.playwright:playwright:1.65.0")
@@ -503,6 +559,9 @@ class Workflow(unittest.TestCase):
         result = self.inventory("scan")
         self.assertEqual(result["status"], "blocked")
         self.assertIn("package.json", {g["path"] for g in result["extensionsNeeded"]})
+        self.assertEqual("ValueError", result["error"])
+        self.assertEqual(["complete-coverage", "investigate-local-and-shared-runner"], result["followUps"])
+        self.assertEqual(result["followUps"], self.status()["followUps"])
         self.assertNotIn("secret", json.dumps(result))
 
     def test_fix_exclude_rebuild_and_fast_forward(self):

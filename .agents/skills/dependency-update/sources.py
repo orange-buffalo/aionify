@@ -129,12 +129,13 @@ def inspect(root, files, policy, report):
 
             if path == ".sdkmanrc" and not re.fullmatch(rf"java={pins.SDK}", raw):
                 gap("unsupported SDKMAN entry")
+            if (workflow or name in ("action.yml", "action.yaml")) and re.match(
+                    r"""(?:-\s+)?(?:uses|'uses'|"uses")\s*:""", line):
+                match = re.search(r"uses: +([\w.-]+/[\w.-]+)(?:/[\w.-]+)*@"
+                                  rf"(?:{pins.SHA} # )?v{pins.SEMVER}$", line)
+                if not match or match[1] not in delivery.get("actions", []) or path not in delivery.get("workflows", []):
+                    gap("unconfigured or unsupported action")
             if workflow:
-                if re.match(r"(?:-\s+)?uses\s*:", line):
-                    match = re.search(r"uses: +([\w.-]+/[\w.-]+)(?:/[\w.-]+)*@"
-                                      rf"(?:{pins.SHA} # )?v{pins.SEMVER}$", line)
-                    if not match or match[1] not in delivery.get("actions", []):
-                        gap("unconfigured or unsupported action")
                 tool = re.match(r"([\w-]+)-version:", line)
                 if tool and not (tool[1] in ("java", "bun") and f"/setup-{tool[1]}@" in text):
                     gap("workflow toolchain")
@@ -178,7 +179,7 @@ def inspect(root, files, policy, report):
             ref = re.match(r"""(?:image\s*[:=]|container:)\s*["']?([^"'\s]+)""", line)
             if stage or ref or "@sha256:" in line or "DockerImageName.parse(" in line:
                 value = (stage or ref)[1] if stage or ref else line
-                if (value not in stages and not value.startswith("ghcr.io/" + policy["gate"].get("repo", "") + ":${")
+                if (value not in stages and not value.startswith("ghcr.io/" + policy.get("gate", {}).get("repo", "") + ":${")
                         and not any(re.search(r"(?<![\w./-])" + re.escape(spec["name"])
                                               + r"(?::[\w.-]+)?@" + pins.DIGEST, value) for spec in images)):
                     gap("unmanaged image")

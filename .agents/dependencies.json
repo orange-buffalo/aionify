@@ -7,6 +7,20 @@
     "repo": "orange-buffalo/aionify"
   },
   "delivery": {
-    "sdkman": true
+    "sdkman": true,
+    "workflows": [".github/workflows/ci.yml"],
+    "actions": [
+      "actions/cache",
+      "actions/checkout",
+      "actions/upload-artifact",
+      "docker/login-action",
+      "gradle/actions",
+      "mikepenz/action-junit-report",
+      "oven-sh/setup-bun"
+    ],
+    "images": [
+      {"path": ".github/workflows/ci.yml", "name": "postgres", "reviewMajor": true},
+      {"path": "src/test/resources/docker-compose-e2e.yml", "name": "postgres", "reviewMajor": true}
+    ]
   }
 }
