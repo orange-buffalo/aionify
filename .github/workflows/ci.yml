@@ -17,7 +17,7 @@ jobs:
     services:
       # Keep the Docker network stable while Gradle workers run Chromium in parallel.
       postgres:
-        image: postgres:17
+        image: postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
@@ -31,7 +31,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Ensure full git history is available for release versioning
           fetch-depth: 0
@@ -47,17 +47,28 @@ jobs:
           echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
         with:
           cache-read-only: false
 
+      - name: Download and verify Bun
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun_zip="$RUNNER_TEMP/bun-linux-x64.zip"
+          gh release download 'bun-v1.5.0' --repo github.com/oven-sh/bun \
+            --pattern 'bun-linux-x64.zip' --output "$bun_zip"
+          printf '%s  %s\n' 'a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e' "$bun_zip" | sha256sum --check
+          unzip -q "$bun_zip" -d "$RUNNER_TEMP"
+          install -Dm755 "$RUNNER_TEMP/bun-linux-x64/bun" "$HOME/.bun/bin/bun"
+
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version: "1.5.0"
 
       - name: Cache Bun dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('frontend/bun.lock') }}
@@ -135,7 +146,7 @@ jobs:
           ls -lh build/thread-dumps/*.txt 2>/dev/null | wc -l >> build/thread-dumps/system-info.txt || echo "0" >> build/thread-dumps/system-info.txt
 
       - name: Upload thread dumps
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: thread-dumps
@@ -152,7 +163,7 @@ jobs:
         run: ./gradlew e2eTest --console=plain
 
       - name: Upload Playwright traces
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: playwright-traces
@@ -167,7 +178,7 @@ jobs:
           .github/scripts/extract-trace-images.sh build/playwright-traces build/trace-screenshots
 
       - name: Upload trace screenshots
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: trace-screenshots
@@ -176,7 +187,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish Test Report
-        uses: mikepenz/action-junit-report@v6
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
         if: always()
         with:
           report_paths: '**/build/test-results/**/TEST-*.xml'
@@ -198,7 +209,7 @@ jobs:
           fi
 
       - name: Log in to Container registry
-        uses: docker/login-action@v4.8.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: ${{ github.ref == 'refs/heads/main' && steps.release_version.outputs.is_release == 'true' }}
         with:
           registry: ghcr.io

@@ -159,8 +159,16 @@ def scan(root, config):
     repos = {i["repo"] for i in found.values() if i["kind"] == "action"}
     require(repos == set(config.get("actions", [])), "missing configured action")
     yield from found.values()
+    images = {}
     for spec in config.get("images", []):
-        yield image(spec["path"], read(spec["path"]), spec)
+        path = spec["path"]
+        item = image(path, read(path), spec)
+        old = images.setdefault(item["id"], item)
+        if old is not item:
+            require(path not in old["paths"] and dict(old, paths=[path]) == item,
+                    "duplicate or inconsistent image across files")
+            old["paths"].append(path)
+    yield from images.values()
 
 
 def pages(repo, endpoint):
