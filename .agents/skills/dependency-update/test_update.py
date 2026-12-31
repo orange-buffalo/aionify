@@ -24,6 +24,70 @@ import update
 
 
 class Gates(unittest.TestCase):
+    def test_gradle_dsl_pins_and_repeated_test_coordinates_round_trip(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = dict(files=["settings.gradle.kts", "build.gradle.kts"])
+        (root / "settings.gradle.kts").write_text('id("example.plugin") version ("1.0")\n')
+        props = root / "gradle.properties"
+        props.write_text("micronautVersion=4.1.0\nother=4.1.0\n")
+        build = root / "build.gradle.kts"
+        text = '''kotlin("plugin.allopen") version "2.0.1"
+val micronautVersion: String by project
+micronaut {
+    version.set(micronautVersion)
+}
+testImplementation("org.example:common:1.0")
+testImplementation("org.example:extra:1.1")
+e2eTestImplementation("org.example:common:1.0")
+ktlint {
+    version.set("1.3.0")
+}
+'''
+        build.write_text(text)
+        items = list(gradle.scan(root, config))
+        self.assertEqual(len(items), 6)
+        self.assertEqual({i["name"] for i in items}, {
+            "example.plugin:example.plugin.gradle.plugin",
+            "org.jetbrains.kotlin.plugin.allopen:org.jetbrains.kotlin.plugin.allopen.gradle.plugin",
+            "io.micronaut.platform:micronaut-platform", "com.pinterest.ktlint:ktlint-cli",
+            "org.example:common", "org.example:extra"})
+        files = gradle.edit_pins(root, [dict(i, latest="10.20.30") for i in items])
+        self.assertEqual(set(config["files"] + ["gradle.properties"]), files)
+        self.assertEqual([i["current"] for i in gradle.scan(root, config)], ["10.20.30"] * 6)
+        self.assertEqual(build.read_text().count("common:10.20.30"), 2)
+        self.assertIn("other=4.1.0", props.read_text())
+        for bad in [text.replace("common:1.0", "common:1.1", 1),
+                    text.replace('"2.0.1"', 'project.kotlinVersion'),
+                    text.replace('"1.3.0"', 'project.lintVersion'),
+                    text.replace('"1.3.0"', '"1.4.0-rc.1"'),
+                    text.replace("version.set(micronautVersion)", "version.set(other)")]:
+            build.write_text(bad)
+            with self.assertRaises(ValueError):
+                list(gradle.scan(root, config))
+        build.write_text(text)
+        props.write_text("micronautVersion=4.1.0\nmicronautVersion = 4.2.0\n")
+        with self.assertRaises(ValueError):
+            list(gradle.scan(root, config))
+
+    def test_docker_large_registry_uses_exact_hub_digest_and_date(self):
+        tags = ["1.0-" + str(n) for n in range(1200)] + ["9.9", "12.1", "13", "13.1-rc", "14.0-alpine"]
+        tag = dict(name="12.1", digest="sha256:" + "f" * 64, tag_last_pushed=registry.utc(30))
+        item = dict(kind="image", id="image:postgres", name="postgres", suffix="", current="9.9")
+        with patch.object(pins.http.client, "HTTPSConnection") as connect, \
+                patch.object(pins, "request", return_value=json.dumps(tag)) as request:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.getheader.return_value = None
+            response.read.side_effect = [b'{"token":"temporary"}', json.dumps(dict(name="library/postgres", tags=tags))]
+            result = registry.decide(item.copy(), 29, {})
+            self.assertEqual((result["latest"], result["identity"], result["status"]), ("12.1", tag["digest"], "cooling"))
+            request.assert_called_once_with(pins.HUB + "/library/postgres/tags/12.1")
+            self.assertNotIn("temporary", json.dumps(result))
+            response.getheader.side_effect = [None, '<next>; rel="next"']
+            response.read.side_effect = [b'{"token":"temporary"}']
+            self.assertEqual(registry.decide(item.copy(), 31, {})["status"], "unknown")
+            self.assertEqual(request.call_count, 1)
+
     def test_sdkman_cools_exact_temurin_asset_and_round_trips_candidate(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         rc = root / ".sdkmanrc"
@@ -215,11 +279,12 @@ class Gates(unittest.TestCase):
         old, new = "sha256:" + "1" * 64, "sha256:" + "2" * 64
         text = '// PostgreSQL 18.7-bookworm;\n"postgres@' + old + '"'
         item = pins.image("test.java", text, dict(name="postgres", suffix="-bookworm", digestOnly=True))
-        rows = [{"results": [{"name": "18.6-bookworm"}], "next": "page2"},
-                {"results": [{"name": "18.7-bookworm"}, {"name": "19rc1-bookworm"}], "next": None},
-                {"name": "18.7-bookworm", "digest": new, "tag_last_pushed": registry.utc(60)}]
+        rows = [{"token": "temporary"}, {"name": "library/postgres",
+                "tags": ["18.6-bookworm", "18.7-bookworm", "19rc1-bookworm", "19.1-alpine"]}]
+        tag = {"name": "18.7-bookworm", "digest": new, "tag_last_pushed": registry.utc(60)}
         for cutoff, expected in [(59, "cooling"), (60, "ready")]:
-            with patch.object(pins, "request", side_effect=map(json.dumps, rows)):
+            with patch.object(pins, "registry_json", side_effect=rows), \
+                    patch.object(pins, "request", return_value=json.dumps(tag)):
                 self.assertEqual(expected, registry.decide(item, cutoff, {})["status"])
         self.assertEqual(text.replace(old, new), pins.change(text, item))
 
@@ -545,6 +610,39 @@ class Workflow(unittest.TestCase):
         check_gap(build.replace("runtimeClasspath", "compileClasspath"))
         mixed = inspect(build + 'mainClass.set("com.microsoft.playwright.CLI")\nargs("install")\n')
         self.assertEqual([5], [gap["line"] for gap in mixed["extensionsNeeded"]])
+
+    def test_task_inputs_and_explicit_playwright_and_compose_exceptions(self):
+        build = "build.gradle.kts"
+        compose = "test/compose.yml"
+        Path(build).write_text('''kotlin("jvm") version "2.0.0"
+inputs
+    .files(fileTree("ui/src"))
+implementation(files("local.jar"))
+testImplementation("com.microsoft.playwright:playwright:1.65.0")
+val playwrightConfig by configurations.creating {
+    extendsFrom(configurations.testImplementation.get())
+}
+classpath = playwrightConfig
+mainClass.set("com.microsoft.playwright.CLI")
+args("install", "--with-deps", "chromium")
+''')
+        Path(compose).parent.mkdir()
+        Path(compose).write_text("  image: ${APP_IMAGE}\n  image: ${DB_IMAGE}\n  image: ${APP_IMAGE:-other}\n"
+                                 "  build: https://example.org/build.git\n")
+        policy = dict(gradle=dict(files=[build]))
+        def inspect():
+            report = {}
+            sources.inspect(Path.cwd(), [build, compose], policy, report)
+            return report
+        self.assertNotIn("acceptedSources", inspect())
+        policy["delivery"] = dict(composeBuildOutputs={compose: "APP_IMAGE"})
+        policy["gradle"]["playwrightWithDeps"] = True
+        result = inspect()
+        self.assertEqual([(i["path"], i["line"]) for i in result["acceptedSources"]], [(build, 10), (compose, 1)])
+        self.assertEqual({(i["path"], i["line"]) for i in result["extensionsNeeded"]},
+                         {(build, 4), (compose, 2), (compose, 3), (compose, 4)})
+        Path(build).write_text(Path(build).read_text().replace("chromium", "firefox"))
+        self.assertIn("Playwright browser download", {i["source"] for i in inspect()["extensionsNeeded"]})
 
     def test_sdkman_trust_is_limited_to_the_exact_ci_install(self):
         path = ".github/workflows/ci.yml"

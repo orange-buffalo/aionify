@@ -54,7 +54,10 @@ sources. Example `.agents/dependencies.json`:
   headless shell. It records `acceptedSources` instead of a gap for
   `install --only-shell chromium` via the test runtime classpath with a
   literal `testImplementation` pin in the same configured Gradle file.
-  The browser binary is not independently verified. Other downloads still report.
+  For a reviewed `playwrightConfig` extending `testImplementation`, set
+  `gradle.playwrightWithDeps` to `true` to record the exact
+  `install --with-deps chromium` invocation as an exception. Review the
+  browser and system packages separately; their downloads aren't verified.
 - For a GitHub gate, identify the checks covering builds, suites and packaging.
   Use the actual `workflow name/job name` values. Configure
   `origin` for GitHub.com and authenticate `gh` with PR, check,
@@ -101,11 +104,18 @@ sources. Example `.agents/dependencies.json`:
   and inspect `gradle/verification-metadata.xml` against trusted versions and
   hashes. This command records received bytes; it does not establish trust
   or retroactively verify release dates. Validate the reviewed baseline with
-  a strict build. Never regenerate it to dismiss a verification failure.
+  a strict build, including native packaging. `help` can miss detached
+  configurations. Verify any task-only artifacts against the publisher and
+  add only their exact hashes. Never regenerate the baseline to dismiss
+  a verification failure.
   Keep Gradle's default strict verification enabled on every build.
-- The Gradle adapter recognizes literal Kotlin DSL `id("…") version "…"`,
-  `implementation("g:a:v")`-style pins, `platform`, Micronaut `version`
-  and wrapper updates. It compares the native verification inventory across
+- The Gradle adapter recognizes literal Kotlin DSL `id("…")` and `kotlin("…")`
+  plugins with `version "…"` or `version ("…")`, `implementation("g:a:v")`-style
+  pins, `platform`, ktlint `version.set("…")`, Micronaut `version("…")` and
+  wrapper updates. A root Micronaut `version.set(micronautVersion)` reads
+  `val micronautVersion: String by project` from a literal `micronautVersion=…`
+  in `gradle.properties`. Repeated Maven coordinates in one file must agree
+  and update together. It compares the native verification inventory across
   resolvable configurations, including settings/build plugins, BOM-managed
   modules, test/runtime and compiler dependencies. A resolution listener
   checks new component POMs and plugin classpath JARs before use. Each new
@@ -290,9 +300,15 @@ Example policy fragment:
   PostgreSQL), or Temurin's `_build` format. For Testcontainers PostgreSQL
   set `digestOnly:true` and keep a `// PostgreSQL 18.7-bookworm;` marker.
   For Bun and Temurin require the matching tool release tag, otherwise
-  enumerate Docker Hub tag pages. Use the exact manifest digest and
+  query the public Docker Registry v2 tag list with an anonymous pull token.
+  An incomplete list blocks selection. Check Docker Hub's exact manifest digest and
   `tag_last_pushed`, including same-tag rebuilds. `reviewMajor:true` flags
   untested migrations without falling back. Group related runtime/tool pins.
+- When tests inject a locally built image into Compose, trace its producer
+  first. For a literal `image: ${APP_IMAGE}`, set `delivery.composeBuildOutputs`
+  to `{"test/compose.yml":"APP_IMAGE"}` with the exact path and variable.
+  This records a local output under `acceptedSources`. Other variables,
+  defaults and external images still need review.
 - Review new workflows, nested actions, Dockerfile stages, image platforms,
   installer behavior, runner OS and build-time downloads separately. These
   checks cover configured direct pins, not the internals of actions or images.

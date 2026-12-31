@@ -59,17 +59,29 @@ def inputs(policy):
     return paths
 
 
-def trusted_playwright(lines, number):
-    """Only accept the pinned test CLI's Chromium shell, never a general download."""
+def trusted_playwright(lines, number, with_deps):
+    """Recognize only reviewed Chromium installs using pinned Playwright Java."""
     if number < 2:
-        return False
-    if [line.strip() for line in lines[number - 2:number + 1]] != [
-            "classpath = sourceSets.test.get().runtimeClasspath",
-            'mainClass.set("com.microsoft.playwright.CLI")',
-            'args("install", "--only-shell", "chromium")']:
-        return False
-    return any(re.fullmatch(r'testImplementation\("com\.microsoft\.playwright:playwright:'
-                            + gradle.VERSION + r'"\)', line.strip()) for line in lines)
+        return
+    if not any(re.fullmatch(r'testImplementation\("com\.microsoft\.playwright:playwright:'
+                            + gradle.VERSION + r'"\)', line.strip()) for line in lines):
+        return
+    cli = 'mainClass.set("com.microsoft.playwright.CLI")'
+    step = [line.strip() for line in lines[number - 2:number + 1]]
+    if step == ["classpath = sourceSets.test.get().runtimeClasspath", cli,
+                'args("install", "--only-shell", "chromium")']:
+        return "Chromium headless shell via pinned Playwright Java"
+    if with_deps and step == ["classpath = playwrightConfig", cli,
+                              'args("install", "--with-deps", "chromium")'] and re.search(
+            r"^val playwrightConfig by configurations\.creating \{\s*"
+            r"extendsFrom\(configurations\.testImplementation\.get\(\)\)\s*\}$", "\n".join(lines), re.M):
+        return "Chromium and OS dependencies via pinned Playwright Java"
+
+
+def task_files(lines, number, line):
+    # Gradle task inputs are not file-based dependency declarations.
+    return (number > 1 and lines[number - 2].strip() == "inputs"
+            and re.fullmatch(r'\.files\((?:[^()]|fileTree\("[\w./-]+"\))*\)', line))
 
 
 def inspect(root, files, policy, report):
@@ -83,7 +95,11 @@ def inspect(root, files, policy, report):
             label for label, patterns in MANIFESTS.items()
             if any(fnmatchcase(name, pattern) for pattern in patterns.split())), None)
         images = [spec for spec in delivery.get("images", []) if spec["path"] == path]
-        if kind and path not in configured and not (kind == "container" and images):
+        local = delivery.get("composeBuildOutputs", {}).get(path)
+        if not (kind == "container" and "compose" in name and file.suffix in (".yml", ".yaml")
+                and isinstance(local, str) and re.fullmatch("[A-Z_][A-Z0-9_]*", local)):
+            local = None
+        if kind and path not in configured and not (kind == "container" and (images or local)):
             record(report, path, kind)
         if name in (".npmrc", ".yarnrc.yml"):
             record(report, path, "registry configuration")
@@ -157,20 +173,24 @@ def inspect(root, files, policy, report):
             if path in policy.get("gradle", {}).get("files", []):
                 if re.search(r"\b(?:(?:maven|ivy)\s*[{(]|mavenLocal\(|google\(|flatDir|jcenter\()", line):
                     gap("additional Gradle repository")
-                if re.search(r"\b(?:alias|files|fileTree|includeBuild)\(|\blibs\.|^kotlin\(.+\)\s+version", line):
+                if (re.search(r"\b(?:alias|includeBuild)\(|\blibs\.", line)
+                        or (re.search(r"\b(?:files|fileTree)\(", line) and not task_files(lines, number, line))
+                        or (re.match(r"^kotlin\(.+\)\s+version", line) and not re.fullmatch(gradle.PLUGIN, line))):
                     gap("indirect Gradle declaration")
                 if re.match(r"\w*(?:implementation|api|runtimeOnly|compileOnly|kapt|classpath|annotationProcessor)\(",
                             line, re.I) and not re.match(r'^\w+\((?:platform\()?"[\w.-]+:[\w.-]+(?::'
                                                         + gradle.VERSION + r')?"\)', line):
                     gap("computed Gradle dependency")
                 if "com.microsoft.playwright.CLI" in line and '"install"' in text:
-                    if trusted_playwright(lines, number):
-                        accepted("Chromium headless shell via pinned Playwright Java")
+                    if label := trusted_playwright(lines, number, policy["gradle"].get("playwrightWithDeps") is True):
+                        accepted(label)
                     else:
                         gap("Playwright browser download")
             stage = re.match(r"FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", line, re.I) \
                 if kind == "container" else None
             if kind == "container":
+                if "compose" in name and re.match(r"""(?:build|'build'|"build")\s*:""", line):
+                    gap("unreviewed Compose build context")
                 copy = re.search(r"^COPY\s+.*?--from=(\S+)", line, re.I)
                 if copy and not copy[1].isdigit() and copy[1] not in stages:
                     gap("external COPY image")
@@ -179,7 +199,9 @@ def inspect(root, files, policy, report):
             ref = re.match(r"""(?:image\s*[:=]|container:)\s*["']?([^"'\s]+)""", line)
             if stage or ref or "@sha256:" in line or "DockerImageName.parse(" in line:
                 value = (stage or ref)[1] if stage or ref else line
-                if (value not in stages and not value.startswith("ghcr.io/" + policy.get("gate", {}).get("repo", "") + ":${")
+                if local and line == "image: ${" + local + "}":
+                    accepted("Local Compose build output")
+                elif (value not in stages and not value.startswith("ghcr.io/" + policy.get("gate", {}).get("repo", "") + ":${")
                         and not any(re.search(r"(?<![\w./-])" + re.escape(spec["name"])
                                               + r"(?::[\w.-]+)?@" + pins.DIGEST, value) for spec in images)):
                     gap("unmanaged image")

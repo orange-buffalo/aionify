@@ -44,6 +44,9 @@ Project documentation is organized as follows:
   assessments independent and report missing review evidence.
 - Activate the Temurin JDK pinned in `.sdkmanrc` with `sdk env install` and `sdk env`
   before running Gradle. See [development setup](docs/development.md).
+- Keep Gradle dependency verification strict. Check new artifacts against the
+  publisher before editing `gradle/verification-metadata.xml`. Exercise Kotlin
+  compilation and native Dockerfile generation as described in the development guide.
 
 <!-- bootstrap:quality -->
 ## Coverage and learning
