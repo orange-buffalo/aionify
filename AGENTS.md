@@ -1,6 +1,6 @@
-# GitHub Copilot Instructions
+# Project instructions
 
-This document provides instructions for GitHub Copilot when working on this repository.
+These instructions apply to coding agents working in this repository.
 
 **Important**: Keep this document up to date after every change that affects it. Extend it with necessary information when new approaches are introduced, new code infrastructure is added, or existing patterns change.
 
@@ -15,6 +15,7 @@ Project documentation is organized as follows:
 - `docs/os-wrappers.md` - Guide for OS-specific wrappers (host bridge protocol and platform setup)
 - `docs/public-api.md` - Public API guide (including event stream and API stability rules)
 - `docs/ui-review.md` - UI screenshot review workflow for frontend changes
+- `docs/development.md` - Local build setup, agent workflows, and dependency maintenance
 - `docs/images/` - Images used in documentation
 - `AGENTS.md` - This file, containing coding guidelines and conventions
 
@@ -34,6 +35,28 @@ Project documentation is organized as follows:
 - **Testing**: JUnit 5 with Playwright for E2E tests and Testcontainers for database integration
 
 ## Development Workflow
+
+- Follow explicit task instructions and preserve unrelated work. Use `grill-me`
+  when an unresolved decision materially affects the work; ask one question at a time.
+- Use `product-writing` for user-facing text and documentation. Verify wording
+  against the actual behavior, including rendered UI states and accessible names.
+- Use `code-review` for substantive changes. Keep the read-only Standards and Spec
+  assessments independent and report missing review evidence.
+- Activate the Temurin JDK pinned in `.sdkmanrc` with `sdk env install` and `sdk env`
+  before running Gradle. See [development setup](docs/development.md).
+
+<!-- bootstrap:quality -->
+## Coverage and learning
+
+- Never store user feedback verbatim or nearly verbatim. Assess correctness, intent, scope and durability first. Record only a reformulated, testable rule where it applies, including in AGENTS.md. Omit personal details and temporary instructions.
+
+- Use `dependency-update` before adding or updating packages or refreshing locks. After initial bootstrap select only the highest stable direct version and defer if younger than 72 hours. Verify all newly resolved transitives too.
+- At task start use `self-adjust`: match the local learning log and shared lessons to the planned work. Apply relevant checks before coding.
+- For behavior changes and test reviews use `coverage-review` before implementation and before handoff. Include the risk map, coverage delta and unverified outcomes in Standards and Spec review inputs. Require specific regression evidence, not a passing count.
+- On confirmed findings, corrections or repeated friction use `self-learning` and `self-adjust` to fix the cause, verify prevention and identify portable lessons. Revisit findings after review. Keep private evidence local.
+<!-- /bootstrap:quality -->
+
+## Build and test commands
 
 ### Code Formatting
 
@@ -122,7 +145,6 @@ Conventional Commits provide a standardized way to communicate the nature of cha
   - `src/lib/` - Utility functions
 - `docs/` - Project documentation
 - `.github/workflows/` - CI/CD workflows
-- `.github/actions/` - Custom GitHub Actions
 
 ## Coding Conventions
 
@@ -163,6 +185,9 @@ Conventional Commits provide a standardized way to communicate the nature of cha
 - Test bridge behavior with a fake host injected via `page.addInitScript` (see `HostBridgePlaywrightTest`)
 
 ### TypeScript/Frontend
+
+- Load the repository's offline `impeccable` skill before UI work and follow
+  [UI review](docs/ui-review.md) for visual and browser evidence.
 
 - Use TypeScript with strict mode
 - Use shadcn-ui components from `@/components/ui/`

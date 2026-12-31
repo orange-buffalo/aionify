@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
       contents: read
@@ -36,8 +36,37 @@ jobs:
           # Ensure full git history is available for release versioning
           fetch-depth: 0
 
-      - name: Setup environment
-        uses: ./.github/actions/setup-environment
+      - name: Activate project JDK
+        shell: bash
+        run: |
+          curl -fsSL 'https://get.sdkman.io?ci=true' | bash
+          source "$HOME/.sdkman/bin/sdkman-init.sh"
+          sdk env install
+          sdk env
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install Playwright browsers
+        shell: bash
+        run: ./gradlew installPlaywrightBrowsers --build-cache
 
       - name: Start background thread dump collection
         run: |

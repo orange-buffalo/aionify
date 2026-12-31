@@ -1,0 +1,12 @@
+{
+  "base": "main",
+  "cooldown": 259200,
+  "bun": ["frontend"],
+  "gate": {
+    "type": "inventory-only",
+    "repo": "orange-buffalo/aionify"
+  },
+  "delivery": {
+    "sdkman": true
+  }
+}

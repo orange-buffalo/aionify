@@ -2,6 +2,12 @@
 
 Use this workflow whenever frontend UI is changed.
 
+Before editing, run `.agents/skills/impeccable/scripts/impeccable context`
+and read the skill's craft-floor guidance. For meaningful UI changes, use
+its critique workflow alongside the screenshots below: keep the visual
+assessment separate from the detector and browser evidence assessment.
+Report any missing evidence rather than treating detector output as a visual review.
+
 ## Review Criteria
 
 Every UI change must be reviewed with screenshots to confirm:

@@ -177,6 +177,9 @@ class TimeLogsInlineTimeEditTest : TimeLogsPageTestBase() {
         // Click the save button
         page.locator("[data-testid='time-entry-inline-start-time-save-button']").click()
 
+        // Wait for the save to finish before reading the database.
+        assertThat(page.locator("[data-testid='time-entry-inline-start-time-popover']")).not().isVisible()
+
         // Verify database was updated to the 5th of March
         testDatabaseSupport.inTransaction {
             val updatedEntry = timeLogEntryRepository.findById(requireNotNull(entry.id)).orElseThrow()
