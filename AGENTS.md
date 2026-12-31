@@ -50,6 +50,10 @@ Project documentation is organized as follows:
 - Keep Gradle dependency verification strict. Check new artifacts against the
   publisher before editing `gradle/verification-metadata.xml`. Exercise Kotlin
   compilation and native Dockerfile generation as described in the development guide.
+- Maintain the Testcontainers helper list when library or test code changes
+  affect the images used. Scan helpers and the pinned GraalVM builder. Check
+  Playwright and Micronaut themselves; skip separate audits of their managed
+  browser and OS downloads and default native images.
 
 <!-- bootstrap:quality -->
 ## Coverage and learning

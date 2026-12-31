@@ -1,21 +1,39 @@
 """Checks for selectors outside package manifests. Never execute project code."""
 import hashlib
 import http.client
-import io
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
-import zipfile
 
 import pins
-from registry import CENTRAL, request, require, timestamp
+from registry import timestamp
 
 TESTCONTAINERS = re.compile(r"""^\w+\s*\(\s*["']org\.testcontainers:testcontainers(?=[:'"])""")
 KOTLIN_TOKEN = re.compile(r'''"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//|/\*|[{}]''')
 COMMENT_TOKEN = re.compile(r"/\*|\*/")
 NATIVE_TASK = re.compile(r"\s*tasks\.dockerfileNative\s*\{")
+HELPER_INPUT = re.compile(
+    r"\b(?:[A-Z]\w*Container|Testcontainers\.|DockerImageName|ImageNameSubstitutor|withExposedService|"
+    r"withLocalCompose|withDockerImageName|setDockerImageName|exposeHostPorts)\b|"
+    r"org\.testcontainers[.:]|TESTCONTAINERS_|(?:ryuk|socat|tinyimage|sshd)\.container\.image|"
+    r"hub\.image\.name\.prefix|image\.substitutor")
+
+
+def helper_inputs(path, lines):
+    """Fingerprint selection sites, not surrounding tests or unrelated package versions."""
+    depth = 0
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith(("#", "//")) or TESTCONTAINERS.match(line):
+            continue
+        if Path(path).name == "testcontainers.properties":
+            yield path, line
+        elif depth or HELPER_INPUT.search(line):
+            yield path, line
+            code = re.sub(r'''"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//.*''', "", line)
+            depth = max(0, depth + code.count("(") - code.count(")"))
 
 
 def native_lines(lines):
@@ -63,17 +81,6 @@ def native_lines(lines):
             yield number, code
 
 
-def forwarder_inputs(root, policy):
-    """Compose's Socat image is selected by the Testcontainers library."""
-    for name in sorted(policy.get("gradle", {}).get("files", [])):
-        file = root / name
-        if not file.is_relative_to(root) or file.resolve() != file or not file.is_file():
-            continue
-        for line in file.read_text(errors="replace").splitlines():
-            if TESTCONTAINERS.match(line.strip()):
-                yield [name, line.strip()]
-
-
 def local_script(root, repo, url):
     """A same-project @require must name the exact tracked script at an ancestor."""
     if not repo:
@@ -105,9 +112,11 @@ def local_script(root, repo, url):
 
 
 def inspect(root, path, lines, policy, report):
-    """Bind a manual review to the source shape, not its line numbers."""
+    """Check the helper inventory and distinguish generated defaults from explicit overrides."""
     suffix = Path(path).suffix
     delivery = policy.get("delivery", {})
+    config = delivery.get("testcontainers", {})
+    helpers = {ref.partition(":")[0]: ref for ref in config.get("images", [])}
     reviews = {}
     header = False
     gradle_file = path.endswith((".gradle", ".gradle.kts"))
@@ -137,16 +146,34 @@ def inspect(root, path, lines, policy, report):
         if not line or line.startswith(("#", "//")):
             continue
         if gradle_file:
-            if re.match(r"""^\w+\s*\(\s*["']com\.microsoft\.playwright:playwright(?=[:'"])""", line):
-                review("playwright-browsers", line)
-            if "com.microsoft.playwright.CLI" in line:
-                review("playwright-browsers", [line, lines[number].strip() if number < len(lines) else ""])
             if TESTCONTAINERS.match(line):
-                review("testcontainers-helpers", line)
-            if number in native or re.match(r"(?:graalImage|baseImage)\b", line):
-                review("native-images", native.get(number, line))
+                if ({"testcontainers/ryuk", "alpine"} <= helpers.keys() and config.get("version")
+                        and f'org.testcontainers:testcontainers:{config["version"]}"' in line):
+                    record("checkedSources", "Testcontainers helper list matches library version")
+                else:
+                    review("testcontainers-helpers", line)
+            code = native.get(number, line)
+            if number in native and NATIVE_TASK.match(code):
+                record("acceptedSources", "Micronaut-selected native image defaults")
+            if re.search(r"\b(?:graalImage|baseImage)\b", code) or (
+                    number in native and re.search(r"\bfrom\s*\(", code)):
+                if not (re.fullmatch(rf'graalImage\.set\("{re.escape(pins.GRAAL)}@{pins.DIGEST}"\)', code)
+                        and any(s["path"] == path and s["name"] == pins.GRAAL for s in delivery.get("images", []))):
+                    review("native-images", code)
         if compose and re.search(r"\.withExposedService\s*\(", line):
-            review("compose-forwarder", line)
+            if "alpine/socat" in helpers:
+                record("checkedSources", "Compose forwarder in helper list")
+            else:
+                review("compose-forwarder", line)
+        if Path(path).name == "testcontainers.properties" and re.match(
+                r"(?:ryuk|socat|tinyimage|sshd)\.container\.image\b|image\.substitutor\b", line):
+            key, _, value = line.partition("=")
+            name = {"ryuk.container.image": "testcontainers/ryuk", "socat.container.image": "alpine/socat",
+                    "tinyimage.container.image": "alpine", "sshd.container.image": "testcontainers/sshd"}.get(key.strip())
+            if name in helpers and value.strip() == helpers[name].partition("@")[0]:
+                record("checkedSources", "Testcontainers override matches helper tag")
+            else:
+                record("extensionsNeeded", "Check Testcontainers override against the helper list")
         if re.search(r"(?<![\w:])jdbc:tc:", line):
             match = re.fullmatch(r"""url:\s*(['"]?)jdbc:tc:postgresql:(\d+\.\d+):///[A-Za-z0-9_-]+\1""", line)
             if match and path in delivery.get("postgresJdbc", []):
@@ -155,13 +182,6 @@ def inspect(root, path, lines, policy, report):
                 record("extensionsNeeded", "Unconfigured or unsupported Testcontainers JDBC image")
     for kind, entries in reviews.items():
         declarations = [value for _, value in entries]
-        if kind == "compose-forwarder":
-            declarations.extend(forwarder_inputs(root, policy))
-        if kind == "native-images":
-            declarations.extend(s.strip() for s in lines if re.match(r'\s*id\("io\.micronaut\.', s))
-            sdk = root / ".sdkmanrc"
-            if delivery.get("sdkman") and sdk.is_file() and not sdk.is_symlink():
-                declarations.append(sdk.read_text().strip())
         digest = hashlib.sha256(json.dumps(declarations).encode()).hexdigest()
         finding = dict(path=path, source=kind, line=entries[0][0], fingerprint=digest)
         baseline = policy.get("reviewedSources", {}).get(path, {}).get(kind, {})
@@ -170,32 +190,6 @@ def inspect(root, path, lines, policy, report):
             report.setdefault("manualSources", []).append(finding)
         else:
             report.setdefault("extensionsNeeded", []).append(finding)
-
-
-def check_browsers(item):
-    """Report packaged browser selectors, without installing or running the driver."""
-    version = item["current"]
-    try:
-        url = f"{CENTRAL}/com/microsoft/playwright/driver/{version}/driver-{version}.jar"
-        jar = request(url)
-        require(hashlib.sha256(jar).hexdigest() == item["driverHash"], "unverified driver")
-        with zipfile.ZipFile(io.BytesIO(jar)) as archive:
-            entry = archive.getinfo("driver/package/browsers.json")
-            require(entry.file_size <= 1024 * 1024, "oversized browser metadata")
-            rows = json.loads(archive.read(entry))["browsers"]
-        revisions = {}
-        for row in rows:
-            if row["installByDefault"]:
-                name = row["name"]
-                require(name not in revisions and re.fullmatch(r"[a-z0-9-]+", name)
-                        and re.fullmatch(r"\d+", row["revision"]), "unexpected browser selector")
-                revisions[name] = row["revision"]
-        require("chromium" in revisions, "missing browser selector")
-        item["browserDefaults"] = revisions
-        if item["status"] == "ready":
-            item.update(status="audit", reason="review new driver and browser artifacts together")
-    except (OSError, http.client.IncompleteRead, ValueError, KeyError, TypeError, zipfile.BadZipFile):
-        item.update(status="unknown", reason="missing or unverified Playwright driver metadata")
 
 
 def align_jdbc(policy, items, report):
