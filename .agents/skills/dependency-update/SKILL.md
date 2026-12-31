@@ -55,11 +55,15 @@ manual checks. Never restart automation to recover a missing result.
    Compare the resolved graph with the reviewed baseline. Record registries,
    alignment groups, compatibility constraints and gaps. Never send private
    names to public registries.
-2. **Check eligibility.** Only a brand-new project's initial resolution may
-   use the latest stable versions immediately. Track that reviewed baseline
+2. **Check eligibility.** Verified first-party releases are eligible immediately.
+   Check the publisher, exact version and artifact identity. The exception
+   does not extend to third-party tools or transitives. See `SETUP.md` for
+   `firstPartyActions`. Use manual checks for other first-party sources.
+   A brand-new project's initial resolution may also use the latest stable
+   third-party versions immediately. Track that reviewed baseline
    in version control. A fresh checkout, missing lock,
    added package or workspace, or toolchain migration does not reset the
-   baseline. For later changes, take one UTC timestamp before resolution.
+   baseline. For later third-party changes, take one UTC timestamp before resolution.
    Require publication of the exact release at or before that instant minus
    **72 hours (259200 seconds)**, or the stricter project cutoff. Use the
    project's registries and native filters, not a tag, commit date, cache
@@ -69,7 +73,7 @@ manual checks. Never restart automation to recover a missing result.
 3. **Verify the graph.** Review release notes and migration guides for major
    changes. Resolve in isolation with scripts disabled where possible. Diff
    the full graph, including transitive, optional, tool and platform artifacts.
-   Check every addition against the same cutoff. Verify checksums, image
+   Check every third-party addition against the same cutoff. Verify checksums, image
    digests and action commits against trusted evidence. Investigate changed
    identities at the same version. Defer unverifiable changes. Keep aligned
    pins together and avoid unrelated lockfile churn. Preserve behavior,

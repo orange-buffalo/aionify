@@ -50,7 +50,7 @@ Project documentation is organized as follows:
 
 - Never store user feedback verbatim or nearly verbatim. Assess correctness, intent, scope and durability first. Record only a reformulated, testable rule where it applies, including in AGENTS.md. Omit personal details and temporary instructions.
 
-- Use `dependency-update` before adding or updating packages or refreshing locks. After initial bootstrap select only the highest stable direct version and defer if younger than 72 hours. Verify all newly resolved transitives too.
+- Use `dependency-update` before adding or updating packages or refreshing locks. Select the highest stable direct version. After bootstrap defer third-party releases younger than 72 hours. Verify first-party ownership and all new transitives.
 - At task start use `self-adjust`: match the local learning log and shared lessons to the planned work. Apply relevant checks before coding.
 - For behavior changes and test reviews use `coverage-review` before implementation and before handoff. Include the risk map, coverage delta and unverified outcomes in Standards and Spec review inputs. Require specific regression evidence, not a passing count.
 - On confirmed findings, corrections or repeated friction use `self-learning` and `self-adjust` to fix the cause, verify prevention and identify portable lessons. Revisit findings after review. Keep private evidence local.

@@ -163,7 +163,8 @@ def decide(item, cutoff, policy, observations=None):
         item.update(pins.discover(item) if delivery else discover(item))
         v = item["latest"]
         current = item["current"]
-        if item.get("mutable"):
+        owned = pins.first_party(item, policy.get("delivery", {}))
+        if item.get("mutable") and not owned:
             # Publication alone cannot date the commit behind a movable tag.
             record = (observations or {}).get(item["id"], {})
             if (record.get("version"), record.get("sha")) != (v, item["identity"]):
@@ -184,6 +185,9 @@ def decide(item, cutoff, policy, observations=None):
         elif item.get("reviewMajor") and v.split(".")[0] != current.split(".")[0]:
             status = "audit"
             item["reason"] = "major migration requires review"
+        elif owned:
+            require(timestamp(item["published"]) <= time.time(), "future release timestamp")
+            status = "ready"
         elif timestamp(item["published"]) > cutoff or (
                 "observed" in item and timestamp(item["observed"]) > cutoff):
             status = "cooling"

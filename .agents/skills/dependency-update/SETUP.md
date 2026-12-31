@@ -153,19 +153,17 @@ org.gradle.java.installations.fromEnv=JAVA_HOME
 Check the running JVM against `.sdkmanrc` (including build when given);
 fail early with `sdk env` instructions on mismatch. Derive Java and Kotlin
 toolchains from that JDK. Preserve intentional lower bytecode targets.
-In GitHub Actions replace separate Java setup, archive and checksum steps
-with the following after checkout and before Gradle:
+On GitHub-hosted Ubuntu x64, use the shared actions after checkout and
+before the build. Replace `COMMIT` and `vX.Y.Z` with the full SHA and tag
+of one verified stable release, and supply the exact Bun release and
+`bun-linux-x64.zip` SHA-256. Omit either step when unused.
 
 ```yaml
-- name: Activate project JDK
-  shell: bash
-  run: |
-    curl -fsSL 'https://get.sdkman.io?ci=true' | bash
-    source "$HOME/.sdkman/bin/sdkman-init.sh"
-    sdk env install
-    sdk env
-    echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
-    echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+      - uses: orange-buffalo/ci-actions/setup-java@COMMIT # vX.Y.Z
+      - uses: orange-buffalo/ci-actions/setup-bun@COMMIT # vX.Y.Z
+        with:
+          bun-version: "VERSION"
+          bun-sha256: "DIGEST"
 ```
 
 Set `delivery.sdkman` to `true` and remove `delivery.java` and the
@@ -178,9 +176,10 @@ Group the normalized upstream version with any corresponding JRE image.
 Only `.sdkmanrc` changes for the JDK. The SDKMAN installer itself is a
 separate unpinned download. Inventory and scan do not install a JDK.
 
-The unpinned SDKMAN installer is accepted for the exact GitHub Actions
-command above. Inventory records it in `acceptedSources` instead of
-`extensionsNeeded`. Other downloads and checks on the JDK pin are unaffected.
+For legacy inline SDKMAN setup, inventory records the standard installer
+in `acceptedSources`. With the shared action, review the installer inside
+the pinned action. Keep one literal Bun input pair per workflow in the
+order shown. Both inputs update together without an extra download step.
 
 ## GitHub-hosted runners
 
@@ -244,7 +243,8 @@ Example policy fragment:
 {
   "delivery": {
     "workflows": [".github/workflows/build.yml"],
-    "actions": ["actions/checkout", "oven-sh/setup-bun"],
+    "actions": ["actions/checkout", "orange-buffalo/ci-actions"],
+    "firstPartyActions": {"orange-buffalo/ci-actions": 4532247},
     "sdkman": true,
     "images": [
       {"path":"Dockerfile", "name":"oven/bun"},
@@ -252,19 +252,29 @@ Example policy fragment:
       {"path":"compose.yml", "name":"postgres", "suffix":"-alpine", "reviewMajor":true}
     ]
   },
-  "groups": [["tool:bun", "image:oven/bun"], ["tool:java", "image:eclipse-temurin-jre"]]
+  "groups": [
+    ["action:orange-buffalo/ci-actions/setup-java", "action:orange-buffalo/ci-actions/setup-bun"],
+    ["tool:bun", "image:oven/bun"], ["tool:java", "image:eclipse-temurin-jre"]
+  ]
 }
 ```
 
 - List every workflow and allowlist the public `owner/repo` of every `uses:`
   (subpaths supported). Exact `@vX.Y.Z` or `@<40 hex> # vX.Y.Z` only. The
-  highest stable numeric GitHub release must cool. Resolve annotated tags
-  to commits. For non-immutable releases, **also** require the same tag/SHA
+  highest stable numeric third-party GitHub release must cool. Resolve annotated tags
+  to commits. For mutable third-party releases, **also** require the same tag/SHA
   observed across a full cooldown. Keep `action-refs.json` between runs.
   This catches observed moves, not moves between scans. A pinned SHA that
   changes at the same version requires investigation. Eligible updates and
   tag conversions always write the full SHA. GitHub API quota failures block.
-- Bun and legacy non-SDKMAN Java archive steps assume hosted x64 Ubuntu
+- Use `firstPartyActions` only for repositories the project publisher owns.
+  Map the exact repository to its numeric GitHub owner ID. Confirm ownership
+  with authenticated `gh api repos/OWNER/REPO` before adding an entry. Omit
+  this setting for third-party repositories. The runner verifies the canonical
+  name, owner and non-fork status before skipping both age checks. Keep the
+  two action IDs grouped when using both. Bun and Temurin still have their
+  own release, checksum or broker, and age checks.
+- Legacy Bun and non-SDKMAN Java archive steps assume hosted x64 Ubuntu
   with AVX2, six-space `- uses:` lines,
   double-quoted `bun-version` and `java-version`, `distribution: temurin` or
   the runner's `jdkfile` block. Take the latest stable Temurin patch/build
