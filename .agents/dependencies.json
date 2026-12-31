@@ -2,6 +2,12 @@
   "base": "main",
   "cooldown": 259200,
   "bun": ["frontend"],
+  "gradle": {
+    "files": ["build.gradle.kts", "settings.gradle.kts"],
+    "wrapper": true,
+    "tasks": ["check", "installPlaywrightBrowsers", "dockerBuildNative", "e2eTest"],
+    "playwrightWithDeps": true
+  },
   "gate": {
     "type": "inventory-only",
     "repo": "orange-buffalo/aionify"
@@ -19,12 +25,27 @@
       "orange-buffalo/ci-actions"
     ],
     "firstPartyActions": {"orange-buffalo/ci-actions": 4532247},
+    "composeBuildOutputs": {"src/test/resources/docker-compose-e2e.yml": "AIONIFY_IMAGE"},
     "images": [
       {"path": ".github/workflows/ci.yml", "name": "postgres", "reviewMajor": true},
       {"path": "src/test/resources/docker-compose-e2e.yml", "name": "postgres", "reviewMajor": true}
     ]
   },
   "groups": [
-    ["action:orange-buffalo/ci-actions/setup-java", "action:orange-buffalo/ci-actions/setup-bun"]
+    ["action:orange-buffalo/ci-actions/setup-java", "action:orange-buffalo/ci-actions/setup-bun"],
+    [
+      "plugin:org.jetbrains.kotlin.jvm:org.jetbrains.kotlin.jvm.gradle.plugin",
+      "plugin:org.jetbrains.kotlin.plugin.allopen:org.jetbrains.kotlin.plugin.allopen.gradle.plugin"
+    ],
+    [
+      "plugin:io.micronaut.application:io.micronaut.application.gradle.plugin",
+      "plugin:io.micronaut.docker:io.micronaut.docker.gradle.plugin"
+    ],
+    [
+      "maven:org.testcontainers:testcontainers",
+      "maven:org.testcontainers:testcontainers-postgresql",
+      "maven:org.testcontainers:testcontainers-junit-jupiter"
+    ],
+    ["maven:org.junit.jupiter:junit-jupiter", "maven:org.junit.platform:junit-platform-launcher"]
   ]
 }

@@ -39,15 +39,23 @@ python3 -B .agents/skills/dependency-update/update.py inventory
 python3 -B .agents/skills/dependency-update/update.py scan
 ```
 
-The inventory covers frontend packages, the SDKMAN JDK, CI actions and Bun,
-and the shared PostgreSQL image pin in CI and E2E Compose. When adding a build
-or test input, check that its ID and file paths appear in the inventory.
+The inventory covers frontend packages, the SDKMAN JDK, CI actions, Bun,
+the shared PostgreSQL image in CI and E2E Compose, and Gradle pins. These
+include the wrapper, plugins, explicit library versions, ktlint and the
+Micronaut platform in `gradle.properties`. Check the inventory IDs and
+paths when adding a build or test input.
 
-Review Gradle dependencies and the wrapper manually until a strict verification
-baseline is in place. Also review the Playwright browser download, the local
-Testcontainers PostgreSQL URL, and the native-image build and runtime images
-that Micronaut selects. Compose's `${AIONIFY_IMAGE}` is the application image
-under test, not a third-party dependency.
+Gradle checks artifact SHA-256 hashes against `gradle/verification-metadata.xml`.
+For updates, compare the resolved graph with this baseline. Verify new
+artifacts against Maven Central or the Gradle Plugin Portal before adding
+hashes. Run `./gradlew testClasses e2eTestClasses dockerfileNative` with
+strict verification: `help` alone misses the KSP compiler and GraalVM
+reachability metadata ZIP. Never replace a mismatched hash to pass a build.
+
+Review Playwright's Chromium and OS downloads separately, along with the local
+Testcontainers PostgreSQL URL and Micronaut's native build and runtime images.
+The inventory records the Playwright installer and Compose's `${AIONIFY_IMAGE}`
+as exceptions. `DockerLoginE2ETest` supplies the application image built by CI.
 
 The runner is inventory-only. It can report eligible releases but cannot
 verify candidates, update dependencies, or publish changes. See the

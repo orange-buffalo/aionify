@@ -181,8 +181,9 @@ when present. Always surface `notice`, even on success or no updates.
 List `extensionsNeeded` with paths, lines and reasons, `unknownSources` IDs,
 `runnerLabels` for lifecycle review and other coverage gaps. `acceptedSources`
 records specific exceptions, not independent verification: the standard
-unpinned SDKMAN CI installer and the Chromium headless shell downloaded by
-pinned Playwright Java. Check the JDK and Playwright pins themselves.
+unpinned SDKMAN CI installer, Chromium downloads via pinned Playwright Java
+and explicitly configured local Compose outputs. Check the JDK and Playwright
+pins, any OS packages and the local image producer separately.
 
 ### `investigation-required` (exit 2)
 

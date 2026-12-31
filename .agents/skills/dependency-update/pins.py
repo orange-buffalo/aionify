@@ -284,20 +284,37 @@ def tool(key, major=None, archive_pin=True):
     return result
 
 
-def hub_latest(base, name, suffix):
-    # Only full numeric tags for the specified variant; never use a moving alias.
+def registry_json(host, path, headers):
+    # Do not follow redirects or send the short-lived pull token to another host.
+    conn = http.client.HTTPSConnection(host, timeout=25)
+    try:
+        conn.request("GET", path, headers=headers)
+        response = conn.getresponse()
+        require(response.status == 200 and not response.getheader("Link"),
+                "incomplete Docker registry response")
+        data = json.load(response)
+        require(isinstance(data, dict), "invalid Docker registry response")
+        return data
+    except http.client.HTTPException as exc:
+        raise ValueError("invalid Docker registry response") from exc
+    finally:
+        conn.close()
+
+
+def hub_latest(repo, name, suffix):
+    # The Hub search API caps anonymous offsets at 1000. Request the entire
+    # public tag list from Registry v2 and fail closed on a paginated reply.
+    auth = registry_json("auth.docker.io", f"/token?service=registry.docker.io&scope=repository:{repo}:pull", {})
+    token = auth["token"]
+    require(isinstance(token, str) and re.fullmatch(r"[\w.~-]+", token, re.ASCII), "invalid Docker token")
+    data = registry_json("registry-1.docker.io", f"/v2/{repo}/tags/list",
+                         {"Authorization": "Bearer " + token})
+    require(data["name"] == repo and isinstance(data["tags"], list), "unexpected Docker tag inventory")
     pattern = r"\d+\.\d+" if name == "postgres" else SEMVER
-    versions = []
-    for page in range(1, 31):
-        url = f"{base}?name={urllib.parse.quote(suffix)}&page_size=100&page={page}"
-        data = json.loads(request(url))
-        for row in data["results"]:
-            if match := re.fullmatch(f"({pattern})" + re.escape(suffix), row["name"]):
-                versions.append(match[1])
-        if not data["next"]:
-            require(versions, "no stable image tag")
-            return max(versions, key=numeric)
-    raise ValueError("incomplete Docker tag inventory")
+    versions = [match[1] for tag in data["tags"]
+                if (match := re.fullmatch(f"({pattern})" + re.escape(suffix), tag))]
+    require(versions, "no stable image tag")
+    return max(versions, key=numeric)
 
 
 def docker(item):
@@ -309,7 +326,7 @@ def docker(item):
     elif name == "eclipse-temurin":
         latest = tool("java", item["current"].split(".")[0], archive_pin=False)["latest"]
     else:
-        latest = hub_latest(base, name, suffix)
+        latest = hub_latest(repo, name, suffix)
     tag = latest.replace("+", "_") + suffix
     url = base + "/" + tag
     row = json.loads(request(url))
