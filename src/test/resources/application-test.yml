@@ -18,7 +18,7 @@ micronaut:
 
 datasources:
   default:
-    url: jdbc:tc:postgresql:17.12:///test
+    url: jdbc:tc:postgresql:19.0:///test
     driverClassName: org.testcontainers.jdbc.ContainerDatabaseDriver
     username: test
     password: test
