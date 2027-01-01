@@ -108,7 +108,8 @@ docker compose -f docker-compose.yml up -d
 
 **Important**: 
 - Change password to a strong, unique password
-- The `postgres_data` volume ensures database data persists across container restarts
+- For PostgreSQL 19, mount `postgres_data` at `/var/lib/postgresql` as shown in the reference Compose file. PostgreSQL 18 and later use a version-specific `PGDATA` under this mount; the old `/var/lib/postgresql/data` target is for PostgreSQL 17 and earlier.
+- Changing an existing PostgreSQL 17 data volume to the PostgreSQL 19 image is a major-version migration, not an in-place upgrade. Do not start PostgreSQL 19 against the old data directory or assume changing the image tag preserves or migrates data. Back up and follow PostgreSQL's documented `pg_upgrade` or dump/restore procedure before changing a live deployment.
 
 ## Database Migrations
 
