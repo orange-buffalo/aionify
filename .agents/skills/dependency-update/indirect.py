@@ -11,6 +11,8 @@ import pins
 from registry import timestamp
 
 TESTCONTAINERS = re.compile(r"""^\w+\s*\(\s*["']org\.testcontainers:testcontainers(?=[:'"])""")
+HELPER_KEYS = {"alpine": "tinyimage.container.image", "alpine/socat": "socat.container.image",
+               "testcontainers/ryuk": "ryuk.container.image", "testcontainers/sshd": "sshd.container.image"}
 KOTLIN_TOKEN = re.compile(r'''"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//|/\*|[{}]''')
 COMMENT_TOKEN = re.compile(r"/\*|\*/")
 NATIVE_TASK = re.compile(r"\s*tasks\.dockerfileNative\s*\{")
@@ -112,11 +114,14 @@ def local_script(root, repo, url):
 
 
 def inspect(root, path, lines, policy, report):
-    """Check the helper inventory and distinguish generated defaults from explicit overrides."""
+    """Return the lines handled as known helper overrides, including edits needing correction."""
     suffix = Path(path).suffix
     delivery = policy.get("delivery", {})
     config = delivery.get("testcontainers", {})
     helpers = {ref.partition(":")[0]: ref for ref in config.get("images", [])}
+    overrides = {key: name for name, key in HELPER_KEYS.items() if name in helpers}
+    handled = set()
+    seen = set()
     reviews = {}
     header = False
     gradle_file = path.endswith((".gradle", ".gradle.kts"))
@@ -166,12 +171,22 @@ def inspect(root, path, lines, policy, report):
             else:
                 review("compose-forwarder", line)
         if Path(path).name == "testcontainers.properties" and re.match(
-                r"(?:ryuk|socat|tinyimage|sshd)\.container\.image\b|image\.substitutor\b", line):
+                r"[\w.-]+\.container\.image\b|image\.substitutor\b|hub\.image\.name\.prefix\b", line):
             key, _, value = line.partition("=")
-            name = {"ryuk.container.image": "testcontainers/ryuk", "socat.container.image": "alpine/socat",
-                    "tinyimage.container.image": "alpine", "sshd.container.image": "testcontainers/sshd"}.get(key.strip())
-            if name in helpers and value.strip() == helpers[name].partition("@")[0]:
-                record("checkedSources", "Testcontainers override matches helper tag")
+            key, value = key.strip(), value.strip()
+            name = overrides.get(key)
+            if name and re.fullmatch(rf"{re.escape(name)}:{pins.HELPERS.get(name, pins.SEMVER)}"
+                                     rf"(?:@{pins.DIGEST})?", value):
+                handled.add(number)
+                if key in seen:
+                    record("selectorReview", "Remove duplicate Testcontainers overrides")
+                elif "@" in value:
+                    record("selectorReview", "Verify the digest in the helper list. Use name:tag only in properties")
+                elif value != helpers[name].partition("@")[0]:
+                    record("selectorReview", "Reconcile the helper tag with the reviewed update and tracking list")
+                else:
+                    record("checkedSources", "Testcontainers override matches helper tag")
+                seen.add(key)
             else:
                 record("extensionsNeeded", "Check Testcontainers override against the helper list")
         if re.search(r"(?<![\w:])jdbc:tc:", line):
@@ -190,6 +205,7 @@ def inspect(root, path, lines, policy, report):
             report.setdefault("manualSources", []).append(finding)
         else:
             report.setdefault("extensionsNeeded", []).append(finding)
+    return handled
 
 
 def align_jdbc(policy, items, report):

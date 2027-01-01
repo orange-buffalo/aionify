@@ -134,11 +134,11 @@ the list when changing the library, configuration or code that selects
 helpers. The list records what runs; it doesn't override the library.
 Inventory recognizes literal core Gradle pins, `ComposeContainer` imports
 with `withExposedService`, and simple `testcontainers.properties` overrides.
-Review the selector paths under `Refresh Testcontainers helper list` and
-save its `fingerprint` in `delivery.testcontainers.selectors` after checking
-the list. Changes to recognized selection sites, classpath properties or CI
-overrides reopen this check. Review other mechanisms, including dynamic
-selectors or environment overrides outside the repo, when changing them.
+Changes to recognized selection sites, classpath properties or CI overrides
+require a `selectorReview`. Inspect the changed inputs, including removed
+helpers. Review dynamic selectors and environment overrides outside the
+repo separately. Unknown substitutions or untracked images still require
+coverage review. Don't approve a fingerprint just to clear a report.
 `scan` compares installed tags and the highest stable tags, including
 four-part Socat releases with numeric `-r` revisions, by digest and age.
 
@@ -149,6 +149,29 @@ lines. The scanner compares the public OCI manifest with the pin. A new
 digest requires an exact GitHub Packages timestamp via authenticated `gh`
 with `read:packages`. Missing evidence defers it; build time doesn't qualify.
 
+### Applying a helper update
+
+1. Check the eligible tag and manifest digest in `plan.json`. For a known
+   Testcontainers property, `helperOverrides` gives the key and **tag-only**
+   value. For example, use `tinyimage.container.image=alpine:3.25.1` or
+   `socat.container.image=alpine/socat:1.8.1.3` in `testcontainers.properties`.
+   Testcontainers can reject a combined tag and digest. Keep the full
+   `name:tag@sha256:…` in `delivery.testcontainers.images`. Investigate
+   conflicting digests before editing. Preserve stronger existing pins;
+   check other selector formats against the library before changing them.
+2. Locate each consuming test runtime. A separate Gradle source set can
+   inherit test dependencies without inheriting test resources. Put the
+   override on the consuming classpath and verify the resolved image with
+   the installed library's image substitution or the running container.
+   Check the property file actually loaded and run the affected tests.
+3. Run `inventory`. Correct any line-specific `selectorReview` findings
+   and verify the helper list against all selection sites. Only then copy
+   the `Refresh Testcontainers helper list` fingerprint to
+   `delivery.testcontainers.selectors`. Run `inventory` and `scan` again.
+   Confirm the review cleared and the intended tags and digests match.
+   During an authorized update do this in the same session. Only escalate
+   actual unsupported sources, not an expected fingerprint change.
+
 Eligible helper and builder changes appear in `agentUpdates`. They aren't
 auto-applied or eligible for alignment groups. `verify` covers only the
 automatic subset. If there is none, or if `run` finds any eligible image
@@ -156,6 +179,8 @@ requiring edits, the runner returns `agent-updates-required` before writing
 any candidate. On an authorized `run`, continue manually with all eligible
 items in this report's `plan.json`, using the same base and cutoff. If the
 base changed or manual edits are out of scope, report the pending work.
+An outstanding `selectorReview` also stops `verify` and `run` before
+resolution, even if there are no eligible upgrades. A preview stays read-only.
 For each eligible image, investigate any change of digest at the same tag,
 confirm the publisher and verify the new identity. For a new tag or pin,
 change the actual selector (for example a classpath `testcontainers.properties`

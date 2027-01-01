@@ -299,8 +299,15 @@ def workflow(mode, policy, state, folder, report, response=None):
         if edits:
             report["agentUpdates"] = edits
             report["attention"].extend(edits)
+            overrides = {indirect.HELPER_KEYS[i["name"]]: f'{i["name"]}:{i["latest"]}' for i in ready
+                         if i.get("helper") and i["name"] in indirect.HELPER_KEYS}
+            if overrides:
+                report["helperOverrides"] = overrides
         active = [i for i in ready if not i.get("agentEdit")]
         event("eligibility decided", eligible=len(ready), pins=len(items))
+        if mode != "scan" and report.get("selectorReview"):
+            report["diagnostic"] = "Review Testcontainers selectors before applying updates. Nothing was applied."
+            return "agent-updates-required"
         if edits and (mode == "run" or (mode == "verify" and not active)):
             report["diagnostic"] = ("Image selectors require agent edits. Nothing was applied. "
                                     "Check plan.json and follow the agent update steps in SETUP.md.")
@@ -446,6 +453,9 @@ def perform(mode, state, folder, report, response=None):
         followups.append("complete-coverage")
     elif report.get("unknownSources"):
         report["notice"] = "Missing release evidence. Defer the affected pins and check the registry results."
+    if report.get("selectorReview"):
+        report["notice"] = (report.get("notice", "") + " Review Testcontainers selectors, verify each runtime "
+                            "and refresh the fingerprint after checking the helper list. See SETUP.md.").strip()
     if report.get("error") == "ProvisioningError":
         report["diagnostic"] = "SDKMAN could not prepare the pinned JDK. Check SDKMAN and the exact candidate."
     elif report.get("error") and report["error"] not in (
