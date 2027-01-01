@@ -13,7 +13,9 @@ import time
 import traceback
 import xml.etree.ElementTree as ET
 
+import android_sdk
 import bun
+import electron
 import gh_client
 import gradle
 import indirect
@@ -21,6 +23,7 @@ import investigate
 import jdk
 import pins
 import progress
+import pypi
 import sources
 from github import PullRequest, fetch, runner_lifecycle
 from progress import event, save
@@ -55,7 +58,7 @@ def checkout(base):
 def builder(cache, folder, sdkman_root=None):
     def run(args, cwd, extra):
         env = {k: os.environ[k] for k in ("PATH", "LANG", "JAVA_HOME", "TMPDIR",
-                                         "GRADLE_RO_DEP_CACHE") if k in os.environ}
+                                         "GRADLE_RO_DEP_CACHE", "ANDROID_HOME", "ANDROID_SDK_ROOT") if k in os.environ}
         env.update(HOME=str(cache), GRADLE_USER_HOME=str(cache / "gradle"),
                    JAVA_TOOL_OPTIONS="-Duser.home=" + str(cache),
                    BUN_INSTALL_CACHE_DIR=str(cache / "bun"), **extra)
@@ -91,24 +94,41 @@ def adapter(report, path, label):
 def plan_local(root, policy, report):
     event("inventory manifests, locks, tools and CI")
     files = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", cwd=root)
-    sources.inspect(root, set(files.split("\0")) - {"", SKILL + "/guard.gradle"}, policy, report)
+    files = set(files.split("\0")) - {"", SKILL + "/guard.gradle"}
     items = []
+    if "python" in policy:
+        with adapter(report, POLICY, "Python inputs and wheel locks"):
+            inputs = pypi.paths(policy["python"])
+            require(set(inputs) | set(inputs.values()) <= files, "missing or ignored Python inputs")
+            items.extend(pypi.scan(root, policy["python"]))
+    with adapter(report, POLICY, "Android SDK installers"):
+        handled = android_sdk.scan(root, files, policy, items, report)
+    sources.inspect(root, files, policy, report, handled)
     for path in policy.get("bun", []):
         with adapter(report, str(Path(path) / "package.json"), "Bun manifest or lock"):
-            items.extend(bun.scan(root, path))
+            items.extend(bun.scan(root, path, report))
+    with adapter(report, POLICY, "Electron runtime targets"):
+        electron.configure(items, policy, report)
     if "gradle" in policy:
         config = policy["gradle"]
         with adapter(report, gradle.XML, "Gradle verification metadata"):
             gradle.inventory(root / gradle.XML)
-        for path in config["files"]:
-            with adapter(report, path, "Gradle declarations"):
-                items.extend(gradle.scan(root, {"files": [path]}))
+        for item in gradle.scan(root, {"files": config["files"]},
+                                lambda path: adapter(report, path, "Gradle declarations")):
+            other = next((i for i in items if "archive" in i and i["id"] == item["id"]), None)
+            if other:
+                with adapter(report, POLICY, "Android SDK version alignment"):
+                    require(other["current"] == item["current"], "inconsistent SDK versions")
+                    other["paths"].extend(item["paths"])
+            else:
+                items.append(item)
         if config.get("wrapper"):
             with adapter(report, gradle.WRAPPER, "Gradle wrapper"):
                 items.extend(gradle.scan(root, {"files": [], "wrapper": True}))
-    if "delivery" in policy:
-        with adapter(report, POLICY, "delivery workflows, tools or images"):
-            items.extend(pins.scan(root, policy["delivery"]))
+    if "delivery" in policy or policy.get("bun"):
+        manifests = [str(Path(p) / "package.json") for p in policy.get("bun", [])]
+        with adapter(report, POLICY, "delivery workflows, tools, images or Bun packageManager alignment"):
+            items.extend(pins.scan(root, policy.get("delivery", {}), manifests))
     indirect.align_jdbc(policy, items, report)
     return items
 
@@ -128,6 +148,9 @@ def plan(root, policy, cutoff, history, report):
     event("check highest stable versions and publication dates", pins=len(items))
     parallel(progress.track_lookups(items, lambda i: decide(i, cutoff, policy, refs)), items)
     for item in items:
+        if item.get("electronTargets"):
+            event("verify Electron runtime archives", dependency=item["id"])
+            electron.check(item, history.parent / "electron-archives")
         if item.get("jdbc"):
             indirect.check_jdbc(item, cutoff)
         if (item.get("reviewMajor") and item.get("latest")
@@ -143,7 +166,7 @@ def plan(root, policy, cutoff, history, report):
         require(set(ids) <= keys and not seen.intersection(ids), "invalid alignment group")
         seen.update(ids)
         members = [i for i in items if i["id"] in ids]
-        require(not any(i.get("agentEdit") for i in members), "agent-edited images cannot be grouped")
+        require(not any(i.get("agentEdit") for i in members), "agent-edited pins cannot be grouped")
         if any(i["status"] not in ("ready", "current") for i in members) or len({
                 i.get("alignment", i.get("latest")) for i in members}) != 1:
             for i in members:
@@ -198,7 +221,7 @@ def resolve(root, active, policy, cutoff, folder, run):
         untouched = {path for i in batch for path in i["paths"]} - files
         if untouched:
             git("diff", "--exit-code", "HEAD", "--", *untouched, cwd=root)
-        files.update(pins.apply(root, batch, policy["delivery"], cutoff))
+        files.update(pins.apply(root, batch, policy.get("delivery", {}), cutoff))
         graphs["delivery"] = batch
     save(folder / "graphs.json", graphs)
     return files
@@ -333,11 +356,15 @@ def workflow(mode, policy, state, folder, report, response=None):
                 report["helperOverrides"] = overrides
         active = [i for i in ready if not i.get("agentEdit")]
         event("eligibility decided", eligible=len(ready), pins=len(items))
+        if mode != "scan" and any(gap["path"] in policy.get("androidArchives", [])
+                                  for gap in report.get("extensionsNeeded", [])):
+            report["diagnostic"] = "Review Android installer sources before applying updates. Nothing was applied."
+            return "agent-updates-required"
         if mode != "scan" and report.get("selectorReview"):
             report["diagnostic"] = "Review Testcontainers selectors before applying updates. Nothing was applied."
             return "agent-updates-required"
         if edits and (mode == "run" or (mode == "verify" and not active)):
-            report["diagnostic"] = ("Image selectors require agent edits. Nothing was applied. "
+            report["diagnostic"] = ("Some selectors require agent edits. Nothing was applied. "
                                     "Check plan.json and follow the agent update steps in SETUP.md.")
             return "agent-updates-required"
         if mode == "scan" or not active:
