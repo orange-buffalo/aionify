@@ -90,7 +90,10 @@ on each consuming test classpath, including separate end-to-end suites.
    majors. Defer young, incompatible, ambiguous or undated candidates.
    Never fall back to an older direct upgrade or downgrade to enforce age.
 3. **Verify the graph.** Review release notes and migration guides for major
-   changes. Resolve in isolation with scripts disabled where possible. Diff
+   changes. Trace consumers beyond the manifest: deployment guides, copied
+   test fixtures, commented production examples, defaults and persisted data.
+   Check `majorReviews` and the migration procedure in `SETUP.md` before
+   editing. Resolve in isolation with scripts disabled where possible. Diff
    the full graph, including transitive, optional, tool and platform artifacts.
    Check every third-party addition against the same cutoff. Verify checksums, image
    digests and action commits against trusted evidence. Investigate changed
@@ -102,7 +105,10 @@ on each consuming test classpath, including separate end-to-end suites.
    Routine pin, lock and verification updates and narrowly scoped,
    behavior-preserving compatibility fixes need targeted validation rather
    than full independent Standards and Spec reviews. Use CI for full gates
-   it covers. Keep mandatory checks and approvals. Review substantive
+   it covers. Select the smallest meaningful local checks for each changed
+   category from `SETUP.md` and project docs. Before repeating a full CI
+   suite locally, identify the requirement or risk it covers that focused
+   tests miss. Keep mandatory checks and approvals. Review substantive
    changes to behavior, security, tooling or policy under normal rules.
    Record current and proposed versions, publication evidence, cutoff,
    decisions, compatibility risks, uncovered sources and verification gaps.
@@ -110,6 +116,14 @@ on each consuming test classpath, including separate end-to-end suites.
    applied changes and checks actually passed.
 
 ### CI evidence and failure investigation
+
+For manual PR creation and edits, write the final title and body once.
+Check the exact text for privacy. Use `--body-file` with the reviewed
+Markdown and verify both fields on GitHub. Never interpolate Markdown in
+a shell command. Observe CI in bounded foreground windows, e.g.
+`timeout 40s gh pr checks NUMBER --watch --interval 10`. On timeout,
+refresh the active job and step, report progress and continue. Avoid
+unbounded watches and idle handoffs during interactive updates.
 
 Match required checks to the exact candidate commit. Verify the CI run,
 attempt, job and failing step before interpreting logs. For GitHub, use
@@ -130,8 +144,9 @@ any changed candidate against its own commit.
 
 Use explicit GA OS labels instead of `-latest`. For a floating label,
 identify the OS in a successful job's setup log before pinning it. During
-full audits, check support and retirement announcements for `runnerLabels`
-using authenticated `gh`. Follow `SETUP.md` for migrations. Changing OS or
+full audits, check `runnerLifecycle` from the live scan. Review flagged
+announcements and check missing evidence for `runnerLabels` with
+authenticated `gh`. Follow `SETUP.md` for migrations. Changing OS or
 architecture requires compatibility review; never bump labels automatically.
 
 ### Java builds

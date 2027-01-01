@@ -966,6 +966,45 @@ args("install", "--with-deps", "chromium")
             dict(path=path, line=5, source="floating CI runner"),
             dict(path=path, line=7, source="unrecognized CI runner selector")])
         self.assertNotIn("private_label", json.dumps(result))
+        self.assertNotIn("runnerLifecycle", result)
+
+    def test_live_scan_checks_runner_support_and_persistent_migration_consumers(self):
+        workflow = ".github/workflows/ci.yml"
+        Path(workflow).parent.mkdir(parents=True)
+        Path(workflow).write_text("runs-on: ubuntu-26.04\n")
+        compose = "docker-compose-e2e.yml"
+        Path(compose).write_text("image: postgres:17.12@sha256:" + "b" * 64 +
+                                 "\n#  - data:/var/lib/postgresql/data\n")
+        Path("deploy.md").write_text("Copy docker-compose-e2e.yml and enable the named volume.")
+        policy = dict(base="main", gate=dict(type="inventory-only"),
+                      delivery=dict(workflows=[workflow], images=[dict(name="postgres", path=compose)]))
+        catalog = b"\n## Available Images\n| Ubuntu | x64 | `ubuntu-26.04` | tools |\n"
+        latest = dict(latest="19.0", identity="sha256:" + "c" * 64, published=registry.utc(1))
+        with patch.object(gh_client, "authenticate"), patch.object(gh_client, "call", side_effect=[
+                catalog, b"[[]]"]), patch.object(pins, "discover", return_value=latest):
+            self.assertEqual("scanned", update.workflow("scan", policy, self.folder.parent, self.folder, self.report))
+        self.assertEqual(self.report["runnerLifecycle"], [dict(label="ubuntu-26.04", status="listed",
+                                                               announcements=[])])
+        self.assertEqual({"audit": 1}, self.report["counts"])
+        review, = self.report["majorReviews"]
+        self.assertIn("deploy.md", review["references"])
+        self.assertIn(compose, review["selectors"])
+        self.assertIn("/var/lib/postgresql/data", review["storage"])
+
+    def test_runner_retirement_and_unavailable_evidence(self):
+        catalog = (b"\n## Available Images\n| Ubuntu | x64 | `ubuntu-22.04` | tools |\n"
+                   b"| Ubuntu | x64 | `ubuntu-26.04` | tools |\n### Elsewhere\n"
+                   b"| Past | x64 | `ubuntu-20.04` | tools |\n")
+        notices = [[dict(number=1, title="Unrelated")],
+                   [dict(number=2, title="[Ubuntu] The Ubuntu 22 based runner images will begin deprecation")]]
+        labels = [dict(label="ubuntu-" + v + ".04") for v in ("22", "20", "22", "26")]
+        with patch.object(gh_client, "call", side_effect=[catalog, json.dumps(notices)]):
+            rows = github.runner_lifecycle(labels)
+        self.assertEqual(["unlisted", "review", "listed"], [r["status"] for r in rows])
+        self.assertEqual([2], rows[1]["announcements"])
+        for failure in (gh_client.GitHubRequestFailed("private"), b"bad table"):
+            with patch.object(gh_client, "call", side_effect=[failure]):
+                self.assertEqual(github.runner_lifecycle(labels[:1]), [dict(label="ubuntu-22.04", status="unknown")])
 
     def test_new_stage_in_configured_dockerfile_visible_on_no_updates(self):
         image = "base:1.0.0@sha256:" + "a" * 64
@@ -1098,6 +1137,47 @@ args("install", "--with-deps", "chromium")
         self.assertEqual(update.git("show", heads[0] + ":manifest"), "ABC")
         self.assertEqual(update.git("show", heads[1] + ":manifest"), "A")
         self.assertEqual(update.git("rev-parse", "HEAD"), self.base)
+
+    def test_publish_preserves_literal_markdown_and_checks_readback(self):
+        body = "Run `./gradlew test`.\n\n$(echo example)"
+        url = "https://github.com/sample/project/pull/9"
+        title = "chore: update dependencies"
+        view = dict(headRefName="deps", headRefOid="head", baseRefName="main", baseRefOid=self.base,
+                    isCrossRepository=False, isDraft=False, state="OPEN", title=title, body=body)
+
+        def remote(args, **kwargs):
+            if args[2] == "view":
+                return json.dumps(view)
+            self.assertEqual(args[-2:], ["--body-file", "-"])
+            self.assertEqual(kwargs["input"], body)
+            self.assertNotIn(body, args)
+            return url
+
+        pr = github.PullRequest("sample/project", "deps", "main", self.base, dict(required=["build"]), remote)
+        scanner = Path("scanner.py").resolve()
+        scanner.write_text("""import sys
+from pathlib import Path
+if sys.argv[1] == "--text":
+    raw = sys.stdin.buffer.read()
+    Path("checked-" + str(len(list(Path().glob("checked-*"))))).write_bytes(raw)
+    if b"blocked" in raw:
+        sys.exit(1)
+else:
+    assert sys.argv[1:] == ["--outgoing", %r, "--tip", "head"]
+""" % self.base)
+        with patch.dict(os.environ, DEPENDENCY_PRIVACY_SCANNER=str(scanner)), \
+                patch.object(gh_client, "transport") as push:
+            with self.assertRaisesRegex(ValueError, "privacy review required"):
+                pr.publish("head", self.base, "blocked")
+            push.assert_not_called()
+            self.assertIsNone(pr.url)
+            pr.publish("head", self.base, body)
+            self.assertEqual(pr.url, url)
+            self.assertEqual([Path(f"checked-{i}").read_bytes() for i in range(3, 6)],
+                             [b"deps", title.encode(), body.encode()])
+            view["body"] = "changed"
+            with self.assertRaisesRegex(ValueError, "published PR text changed"):
+                pr.publish("head", "head", body)
 
     def test_pull_request(self):
         repo = "sample/project"

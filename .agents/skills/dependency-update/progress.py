@@ -45,7 +45,7 @@ class Feed:
                   file=sys.stderr, flush=True)
         fields = ("mode", "base", "cutoff", "counts", "pins", "pr", "head", "merged", "status", "error",
                   "request", "failure", "evidence", "notice", "diagnostic", "followUps", "agentUpdates",
-                  "helperOverrides", "selectorReview")
+                  "helperOverrides", "selectorReview", "runnerLifecycle", "majorReviews")
         data = {key: self.report[key] for key in fields if key in self.report}
         data.update(report=self.folder.name, started=self.started, observed=now,
                     recent=self.recent, cursor=f"{self.folder.name}:{self.sequence}",
