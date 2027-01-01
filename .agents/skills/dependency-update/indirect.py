@@ -10,7 +10,11 @@ import subprocess
 import pins
 from registry import timestamp
 
-TESTCONTAINERS = re.compile(r"""^\w+\s*\(\s*["']org\.testcontainers:testcontainers(?=[:'"])""")
+TESTCONTAINERS_CALL = r"""^(?!(?:platform|enforcedPlatform)\s*\()\w+\s*\(\s*(["'])org\.testcontainers:testcontainers"""
+TESTCONTAINERS_CORE = re.compile(TESTCONTAINERS_CALL + r"""(?=[:'"])""")
+TESTCONTAINERS = re.compile(
+    TESTCONTAINERS_CALL + r"(?:-(?!(?:bom|platform):)[a-z0-9]+(?:-[a-z0-9]+)*(?=:2\.))?"
+    r":(?P<version>\d+\.\d+\.\d+)\1\s*\)")
 HELPER_KEYS = {"alpine": "tinyimage.container.image", "alpine/socat": "socat.container.image",
                "testcontainers/ryuk": "ryuk.container.image", "testcontainers/sshd": "sshd.container.image"}
 KOTLIN_TOKEN = re.compile(r'''"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//|/\*|[{}]''')
@@ -28,7 +32,7 @@ def helper_inputs(path, lines):
     depth = 0
     for raw in lines:
         line = raw.strip()
-        if not line or line.startswith(("#", "//")) or TESTCONTAINERS.match(line):
+        if not line or line.startswith(("#", "//")) or TESTCONTAINERS_CORE.match(line):
             continue
         if Path(path).name == "testcontainers.properties":
             yield path, line
@@ -113,6 +117,27 @@ def local_script(root, repo, url):
         return False
 
 
+JVM_NON_CODE = re.compile(r'''//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"''' + r"|'(?:\\.|[^'\\\n])*'")
+
+
+def exposed_services(lines):
+    """File-level Compose evidence, without counting calls in strings or comments."""
+    if not any("withExposedService" in line for line in lines):
+        return set()
+    text = "\n".join(lines)
+    code = JVM_NON_CODE.sub(lambda m: " " + "\n" * m[0].count("\n"), text)
+    package = "org.testcontainers.containers."
+    imports = re.findall(r"(?m)^[ \t]*import\s+([\w.*]+)(?:[ \t]+as\s+(\w+))?", code)
+    explicit = any(name == package + "ComposeContainer" for name, _ in imports)
+    wildcard = (package + "*", "") in imports
+    shadowed = any((alias or name.split(".")[-1]) == "ComposeContainer" for name, alias in imports)
+    if not (explicit or re.search(r"(?<![\w.])org\.testcontainers\.containers\.ComposeContainer\b", code)
+            or (wildcard and not shadowed and re.search(r"(?<![\w.])ComposeContainer\b", code))):
+        return set()
+    return {code.count("\n", 0, call.start()) + 1
+            for call in re.finditer(r"\.\s*withExposedService\s*\(", code)}
+
+
 def inspect(root, path, lines, policy, report):
     """Return the lines handled as known helper overrides, including edits needing correction."""
     suffix = Path(path).suffix
@@ -126,8 +151,7 @@ def inspect(root, path, lines, policy, report):
     header = False
     gradle_file = path.endswith((".gradle", ".gradle.kts"))
     native = dict(native_lines(lines)) if gradle_file else {}
-    compose = suffix in (".java", ".kt") and any(
-        line.strip().rstrip(";") == "import org.testcontainers.containers.ComposeContainer" for line in lines)
+    compose = exposed_services(lines) if suffix in (".java", ".kt") else set()
 
     def record(key, label):
         report.setdefault(key, []).append(dict(path=path, line=number, source=label))
@@ -151,9 +175,10 @@ def inspect(root, path, lines, policy, report):
         if not line or line.startswith(("#", "//")):
             continue
         if gradle_file:
-            if TESTCONTAINERS.match(line):
-                if ({"testcontainers/ryuk", "alpine"} <= helpers.keys() and config.get("version")
-                        and f'org.testcontainers:testcontainers:{config["version"]}"' in line):
+            pin = TESTCONTAINERS.match(line)
+            if pin or TESTCONTAINERS_CORE.match(line):
+                if (pin and pin["version"] == config.get("version")
+                        and {"testcontainers/ryuk", "alpine"} <= helpers.keys()):
                     record("checkedSources", "Testcontainers helper list matches library version")
                 else:
                     review("testcontainers-helpers", line)
@@ -165,7 +190,7 @@ def inspect(root, path, lines, policy, report):
                 if not (re.fullmatch(rf'graalImage\.set\("{re.escape(pins.GRAAL)}@{pins.DIGEST}"\)', code)
                         and any(s["path"] == path and s["name"] == pins.GRAAL for s in delivery.get("images", []))):
                     review("native-images", code)
-        if compose and re.search(r"\.withExposedService\s*\(", line):
+        if number in compose:
             if "alpine/socat" in helpers:
                 record("checkedSources", "Compose forwarder in helper list")
             else:

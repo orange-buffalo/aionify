@@ -132,8 +132,13 @@ digests to the same list (for example `testcontainers/sshd` for host port
 exposure). Keep private names out of this public registry lookup. Refresh
 the list when changing the library, configuration or code that selects
 helpers. The list records what runs; it doesn't override the library.
-Inventory recognizes literal core Gradle pins, `ComposeContainer` imports
-with `withExposedService`, and simple `testcontainers.properties` overrides.
+Inventory checks literal Gradle pins for the core library and `2.x.y`
+`testcontainers-*` modules, even when the modules bring in core transitively.
+BOMs and platforms alone don't establish helper use. Check the resolved
+core version before recording the list. Inventory checks exposed Compose
+services for Socat in files using explicit, aliased, wildcard or fully
+qualified Testcontainers `ComposeContainer` references. It also recognizes
+simple `testcontainers.properties` overrides.
 Changes to recognized selection sites, classpath properties or CI overrides
 require a `selectorReview`. Inspect the changed inputs, including removed
 helpers. Review dynamic selectors and environment overrides outside the
