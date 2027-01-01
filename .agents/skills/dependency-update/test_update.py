@@ -630,6 +630,73 @@ class Workflow(unittest.TestCase):
         selector.write_text("url: jdbc:tc:postgresql:17.2:///db?TC_INITSCRIPT=private.sql\n")
         self.assertNotIn("private.sql", json.dumps(self.inventory()))
 
+    def test_module_only_helper_coverage_and_drift(self):
+        build = "build.gradle.kts"
+        modules = ('testImplementation("org.testcontainers:testcontainers-mysql:2.0.1")\n'
+                   'testImplementation("org.testcontainers:testcontainers-junit-jupiter:2.0.1")\n')
+        policy = dict(gradle=dict(files=[build]))
+
+        def inspect(text=modules):
+            Path(build).write_text(text)
+            report = {}
+            sources.inspect(self.root, [build], policy, report)
+            return report
+
+        gap, = inspect()["extensionsNeeded"]
+        self.assertEqual((gap["source"], gap["line"]), ("testcontainers-helpers", 1))
+        refs = [ref + "@sha256:" + "a" * 64 for ref in
+                ("testcontainers/ryuk:0.14.0", "alpine:3.17")]
+        helpers = dict(version="2.0.1", images=refs)
+        policy["delivery"] = dict(testcontainers=helpers)
+        helpers["selectors"] = inspect()["selectorReview"][0]["fingerprint"]
+        current = inspect()
+        self.assertNotIn("extensionsNeeded", current)
+        self.assertNotIn("selectorReview", current)
+        self.assertEqual([s["line"] for s in current["checkedSources"]], [1, 2])
+        self.assertIn("selectorReview", inspect(modules.replace("mysql", "postgresql")))
+
+        drifted = inspect(modules.replace("junit-jupiter:2.0.1", "junit-jupiter:2.0.10"))
+        gap, = drifted["extensionsNeeded"]
+        self.assertEqual((gap["source"], gap["line"]), ("testcontainers-helpers", 2))
+        self.assertEqual([s["line"] for s in drifted["checkedSources"]], [1])
+        self.assertIn("selectorReview", drifted)
+
+        controls = ('testImplementation(platform("org.testcontainers:testcontainers-bom:2.0.1"))\n'
+                    'testImplementation("org.testcontainers:testcontainers-bom:2.0.1")\n'
+                    'testImplementation("org.testcontainers:testcontainers-platform:2.0.1")\n'
+                    'testImplementation("org.example:testcontainers-mysql:2.0.1")\n'
+                    'testImplementation("org.testcontainers:other:2.0.1")\n')
+        result = inspect(controls)
+        self.assertNotIn("checkedSources", result)
+        self.assertNotIn("testcontainers-helpers", [g["source"] for g in result.get("extensionsNeeded", [])])
+
+    def test_compose_forwarder_requires_testcontainers_type(self):
+        package = "org.testcontainers.containers."
+        socat = "alpine/socat:1.7.4.3-r0@sha256:" + "a" * 64
+        for path, prefix, expected in (
+                ("Test.java", f"new {package}ComposeContainer", True),
+                ("Test.kt", f"val stack = {package}ComposeContainer", True),
+                ("Test.java", f"import {package}*;\nnew ComposeContainer", True),
+                ("Test.kt", f"import {package}ComposeContainer\nComposeContainer", True),
+                ("Test.kt", f"import {package}ComposeContainer as Stack\nStack", True),
+                ("Test.java", "import example.ComposeContainer;\nnew ComposeContainer", False),
+                ("Test.java", f"import {package}*;\nimport example.ComposeContainer;\nnew ComposeContainer", False),
+                ("Test.kt", f"import {package}*\nOtherContainer", False),
+                ("Test.kt", f"/* {package}ComposeContainer(file) */\nOtherContainer", False)):
+            with self.subTest(prefix=prefix):
+                Path(path).write_text(prefix + '(file).withExposedService("db", 5432)\n'
+                                      '    .withExposedService\n    ("api", 8080)\n')
+                for images in ([], [socat]):
+                    report = {}
+                    policy = dict(delivery=dict(testcontainers=dict(version="2.0.1", images=images)))
+                    sources.inspect(self.root, [path], policy, report)
+                    gaps = [g["line"] for g in report.get("extensionsNeeded", []) if g["source"] == "compose-forwarder"]
+                    checked = [s["line"] for s in report.get("checkedSources", [])
+                               if s["source"] == "Compose forwarder in helper list"]
+                    line = prefix.count("\n") + 1
+                    self.assertEqual(gaps, [line] if expected and not images else [])
+                    self.assertEqual(checked, [line, line + 1] if expected and images else [])
+
     def test_helper_and_builder_inventory_exempts_only_generated_defaults(self):
         build = "build.gradle.kts"
         text = ('id("io.micronaut.docker") version "5.0.0"\n'
@@ -835,7 +902,7 @@ class Workflow(unittest.TestCase):
 tasks.dockerfileNativeExample { }
 // testImplementation("com.microsoft.playwright:playwright:1.65.0")
 testImplementation("com.microsoft.playwright:playwright-example:1.65.0")
-testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")
+testImplementation("org.example:testcontainers-postgresql:2.0.5")
 // testImplementation("org.testcontainers:testcontainers:2.0.5")
 ''',
             "application-test.yml": "url: jdbc:postgresql://localhost/test\n"
@@ -849,6 +916,13 @@ testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")
         report = {}
         sources.inspect(Path.cwd(), fixtures, dict(gradle=dict(files=[build])), report)
         self.assertFalse(report.get("extensionsNeeded"))
+
+        Path(build).write_text(fixtures[build].replace("org.example:testcontainers-postgresql",
+                                                      "org.testcontainers:testcontainers-postgresql"))
+        report = {}
+        sources.inspect(Path.cwd(), fixtures, dict(gradle=dict(files=[build])), report)
+        gap, = report["extensionsNeeded"]
+        self.assertEqual((gap["source"], gap["line"]), ("testcontainers-helpers", 5))
 
     def test_playwright_runtime_without_install_task(self):
         path = "build.gradle.kts"
