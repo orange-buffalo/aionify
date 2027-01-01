@@ -32,6 +32,10 @@ inputs even before a build gate exists. Check `status` first and preserve
 pending requests. Use the Actions and image adoption steps in `SETUP.md`.
 Resolve supported gaps within scope and check the inventory again.
 
+- **Selector review:** `selectorReview` is work for the current update,
+  not a request to extend the scanner. Correct supported overrides, check
+  the affected runtimes, review the inputs and refresh the fingerprint
+  using `SETUP.md`. Recheck inventory. Handle independent gaps separately.
 - **Incomplete dependency coverage:** say this prominently as soon as a gap
   appears. Name files, lines or IDs, reasons and missing checks. Include
   findings even on success, no updates or a pause. For new or materially
@@ -61,6 +65,9 @@ by Micronaut inherit their tool's cooldown. Skip separate checks and audits
 for those downloads. Independent installs and explicit image pins remain
 in scope. Track Testcontainers helpers and Compose forwarders with the other
 images. Refresh the list when their inputs change, as described in `SETUP.md`.
+Use `helperOverrides` for `testcontainers.properties` (`name:tag` only).
+Keep `name:tag@sha256:…` in the tracking list. Confirm the resolved image
+on each consuming test classpath, including separate end-to-end suites.
 
 1. **Inventory.** For a full update, inspect manifests, lockfiles, plugins,
    wrappers, tools, CI pins, container images and build-time downloads.
@@ -188,8 +195,9 @@ instructions.
 - Exit 0: `inventory`, `scanned`, `verified`, `no-updates`, `excluded` or
   `merged`. Only `merged` reports integration. Check the result against the
   reported `merged` commit and, for a PR, its actual state, base and `head`.
-- Exit 0 with `agent-updates-required`: no changes applied. For an authorized
-  `run`, take over the eligible batch as described in `SETUP.md`. Don't
+- Exit 0 with `agent-updates-required`: no changes applied. Resolve any
+  `selectorReview` first. For an authorized `run`, take over the eligible
+  batch as described in `SETUP.md`. Don't
   restart or resume the runner. A `verify` result is still a preview.
 - Exit 1 with `blocked`, an unexpected exit or missing summary: stop the
   runner workflow and apply the follow-up procedure. Check publication state.

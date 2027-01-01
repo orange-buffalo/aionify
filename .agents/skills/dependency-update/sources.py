@@ -36,6 +36,21 @@ INSTALL = re.compile(r"\b(?:curl|wget|bunx|npx|gh release download|docker (?:pul
                       r"(?:install|add|i|get)|apk add)\b")
 RUNNER = re.compile(r"ubuntu-\d{2}\.\d{2}(?:-arm)?|windows-\d{4}(?:-arm|-vs\d{4})?"
                     r"|macos-\d{2}(?:-intel|-large|-xlarge)?")
+GENERIC_IMAGE = re.compile(
+    r'''//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|'''
+    r'\bGenericContainer\s*(?:<[^()\n;]*>)?\s*\(\s*"([^"\n]+)"')
+
+
+def image_refs(path, text, images):
+    """Only accept the exact selectors extracted by the registry adapter."""
+    for spec in images:
+        try:
+            item = pins.image(path, text, spec)
+        except (ValueError, KeyError):
+            continue  # The delivery adapter also reports malformed or ambiguous pins.
+        tag = "" if item.get("digestOnly") or item["name"] == pins.GRAAL else (
+            ":" + item["current"].replace("+", "_") + item["suffix"])
+        yield item["name"] + tag + "@" + item["pinned"]
 
 
 def record(report, path, source, line=None):
@@ -118,10 +133,15 @@ def inspect(root, files, policy, report):
             continue
         stages = {"scratch"}
         lines = text.splitlines()
+        if file.suffix in (".java", ".kt", ".kts") and "GenericContainer" in text:
+            tracked = set(image_refs(path, text, images))
+            for match in GENERIC_IMAGE.finditer(text):
+                if match[1] and match[1] not in tracked:
+                    record(report, path, "unmanaged image", text.count("\n", 0, match.start()) + 1)
         if helpers and (file.suffix in (".java", ".kt", ".gradle", ".kts", ".sh", ".bash", ".properties")
                         or workflow):
             selectors.extend(indirect.helper_inputs(path, lines))
-        indirect.inspect(root, path, lines, policy, report)
+        helper_lines = indirect.inspect(root, path, lines, policy, report)
         if name.endswith(".user.js"):
             continue
         for number, raw in enumerate(lines, 1):
@@ -192,7 +212,8 @@ def inspect(root, files, policy, report):
             ref = re.match(r"""(?:image\s*[:=]|container:)\s*["']?([^"'\s]+)""", line)
             native_pin = (path.endswith((".gradle.kts", ".gradle")) and re.fullmatch(
                 rf'graalImage\.set\("{re.escape(pins.GRAAL)}@{pins.DIGEST}"\)', line))
-            if not native_pin and (stage or ref or "@sha256:" in line or "DockerImageName.parse(" in line):
+            if number not in helper_lines and not native_pin and (
+                    stage or ref or "@sha256:" in line or "DockerImageName.parse(" in line):
                 value = (stage or ref)[1] if stage or ref else line
                 if local and line == "image: ${" + local + "}":
                     accepted("Local Compose build output")
@@ -212,6 +233,6 @@ def inspect(root, files, policy, report):
     if helpers:
         digest = hashlib.sha256(json.dumps(selectors).encode()).hexdigest()
         if helpers.get("selectors") != digest:
-            report.setdefault("extensionsNeeded", []).append(dict(
+            report.setdefault("selectorReview", []).append(dict(
                 path=".agents/dependencies.json", source="Refresh Testcontainers helper list",
                 fingerprint=digest, inputs=sorted({path for path, _ in selectors})))

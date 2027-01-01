@@ -75,12 +75,15 @@ registry lookup defers that dependency until evidence is available.
 - `delivery.testcontainers` in `.agents/dependencies.json` records the helper
   tags selected by Testcontainers and their Docker Hub digests. The scanner
   checks Ryuk, Alpine for conditional Docker host discovery, and the Socat
-  forwarder used by `DockerLoginE2ETest`. Refresh the list when changing
-  Testcontainers or adding or removing helper use. Review the reported
-  selector changes before refreshing `selectors` from the inventory.
-  The list doesn't configure
-  the tests. For an eligible change, update the actual selector and list
-  together and confirm the affected tests use the intended image.
+  forwarder used by `DockerLoginE2ETest`. Update Alpine and Socat in
+  `src/test/resources/testcontainers.properties` and in the inventory together.
+  The `test` and `e2eTest` runtimes both load that file. Use `name:tag` in the
+  properties file: Testcontainers 2.0.5 rejects `name:tag@sha256:…`. Keep the
+  digest in the inventory for registry verification; it doesn't pin runtime
+  pulls. Review selector changes before refreshing `selectors` from the
+  inventory. Run `./gradlew e2eTest --tests '*TestcontainersHelperImagesTest'`
+  to check image selection without Docker. When changing Socat, also run
+  `DockerLoginE2ETest` with the app image available to exercise Compose.
 - `src/test/resources/application-test.yml` selects local PostgreSQL by a
   Testcontainers JDBC tag. The inventory checks tag alignment with CI and
   E2E. The live scan checks the current tag's digest and age. When changing it, run a

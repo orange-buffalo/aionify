@@ -654,18 +654,33 @@ class Workflow(unittest.TestCase):
                 ["testcontainers/ryuk:0.14.0", "alpine:3.17", "alpine/socat:1.7.4.3-r0"]]
         policy["delivery"] = dict(testcontainers=dict(version="2.0.0", images=refs),
                                   images=[dict(name=pins.GRAAL, path=build, tag="25i6-25.0.5.1-ol9")])
-        selectors = inspect()["extensionsNeeded"][0]
+        selectors = inspect()["selectorReview"][0]
         policy["delivery"]["testcontainers"]["selectors"] = selectors["fingerprint"]
         source = Path("Test.kt")
         original = source.read_text()
         for addition, changed in (('println(tableContainer)', False), ('if (enabled) GenericContainer("helper:1")', True),
                                   ('compose.withLocalCompose(true)', True)):
             source.write_text(original + addition + "\n")
-            self.assertEqual(bool(inspect().get("extensionsNeeded")), changed)
+            self.assertEqual(bool(inspect().get("selectorReview")), changed)
         source.write_text('GenericContainer(\n"helper:1"\n)\n')
-        before = inspect()["extensionsNeeded"][0]["fingerprint"]
+        before = inspect()["selectorReview"][0]["fingerprint"]
         source.write_text('GenericContainer(\n"helper:2"\n)\n')
-        self.assertNotEqual(inspect()["extensionsNeeded"][0]["fingerprint"], before)
+        self.assertNotEqual(inspect()["selectorReview"][0]["fingerprint"], before)
+        config = policy["delivery"]["testcontainers"]
+        for call in ('GenericContainer("helper:1")', 'new GenericContainer<>(\n"helper:2"\n)'):
+            source.write_text(call + "\n")
+            config["selectors"] = inspect()["selectorReview"][0]["fingerprint"]
+            accepted = inspect()
+            self.assertNotIn("selectorReview", accepted)
+            self.assertEqual([g["source"] for g in accepted["extensionsNeeded"]], ["unmanaged image"])
+        source.write_text('// GenericContainer("ignored:1")\n/*\nGenericContainer("ignored:2")\n*/\n'
+                          'GenericContainer("helper:1.2.3@sha256:' + "c" * 64 + '")')
+        policy["delivery"]["images"].append(dict(name="helper", path="Test.kt"))
+        self.assertNotIn("extensionsNeeded", inspect())
+        source.write_text(source.read_text() + '\nGenericContainer("helper:1.2.3-slim@sha256:' + "d" * 64 + '")')
+        self.assertEqual(inspect()["extensionsNeeded"], [dict(path="Test.kt", line=6, source="unmanaged image")])
+        policy["delivery"]["images"].pop()
+        config["selectors"] = selectors["fingerprint"]
         source.write_text(original)
         items = list(pins.scan(self.root, policy["delivery"]))
         self.assertEqual(len(items), 4)
@@ -673,6 +688,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(inspect()["checkedSources"]), 2)
         self.assertNotIn("manualSources", inspect())
         self.assertNotIn("extensionsNeeded", inspect())
+        self.assertNotIn("selectorReview", inspect())
         for before, after, expected in (
                 ("2.0.0", "2.1.0", {"testcontainers-helpers"}),
                 ("5.0.0", "5.1.0", set()),
@@ -693,6 +709,75 @@ class Workflow(unittest.TestCase):
         refs.append("private.example/org/another:1.2.3@sha256:" + "b" * 64)
         with self.assertRaises(ValueError):
             list(pins.scan(self.root, policy["delivery"]))
+
+    def test_helper_update_from_eligibility_to_reviewed_runtime_selectors(self):
+        old = "sha256:" + "a" * 64
+        new = "sha256:" + "b" * 64
+        helpers = dict(version="2.0.5", images=["alpine:3.17@" + old, "alpine/socat:1.7.4.3-r0@" + old])
+        policy = dict(base="main", gate=self.policy["gate"], delivery=dict(testcontainers=helpers))
+        update.save(Path(update.POLICY), policy)
+        helpers["selectors"] = self.inventory()["selectorReview"][0]["fingerprint"]
+        latest = {"library/alpine": "3.25.1", "alpine/socat": "1.8.1.3"}
+
+        def check(mode, expected):
+            report = {}
+            with patch.object(pins, "hub_latest", side_effect=lambda repo, *_: latest[repo]), \
+                    patch.object(pins, "hub_tag", side_effect=lambda repo, tag: dict(
+                        identity=new if tag == latest[repo] else old, published=registry.utc(1))):
+                self.assertEqual(update.workflow(mode, policy, self.folder.parent, self.folder, report), expected)
+            return report
+
+        eligible = check("scan", "scanned")
+        self.assertCountEqual(eligible["agentUpdates"], ["image:alpine", "image:alpine/socat"])
+        self.assertEqual(eligible["helperOverrides"], {"tinyimage.container.image": "alpine:3.25.1",
+                                                      "socat.container.image": "alpine/socat:1.8.1.3"})
+        helpers["images"] = [ref + "@" + new for ref in eligible["helperOverrides"].values()]
+        update.save(Path(update.POLICY), policy)
+        files = [Path("src", suite, "resources", "testcontainers.properties") for suite in ("test", "e2eTest")]
+        defaults = {"tinyimage.container.image": "alpine:3.17", "socat.container.image": "alpine/socat:1.7.4.3-r0"}
+
+        def resolve(path):
+            # Model two independent classpaths falling back to the library's defaults.
+            overrides = dict(line.split("=", 1) for line in path.read_text().splitlines()) if path.exists() else {}
+            return defaults | overrides
+
+        files[0].parent.mkdir(parents=True)
+        files[0].write_text("".join(f"{key}={ref}@{new}\n" for key, ref in eligible["helperOverrides"].items()))
+        invalid = self.inventory()
+        self.assertNotIn("followUps", invalid)
+        self.assertEqual([r["line"] for r in invalid["selectorReview"] if "line" in r], [1, 2])
+        files[0].write_text(files[0].read_text().replace("@" + new, ""))
+        test_only, = self.inventory()["selectorReview"]
+        self.assertEqual(resolve(files[0]), eligible["helperOverrides"])
+        self.assertEqual(resolve(files[1]), defaults)
+        files[1].parent.mkdir(parents=True)
+        files[1].write_text(files[0].read_text())
+        for path in files:
+            self.assertEqual(resolve(path), eligible["helperOverrides"])
+        review = self.inventory()
+        self.assertNotIn("followUps", review)
+        fingerprint, = review["selectorReview"]
+        self.assertNotEqual(fingerprint["fingerprint"], test_only["fingerprint"])
+        self.assertCountEqual(fingerprint["inputs"], list(map(str, files)))
+        self.assertEqual(len(review["checkedSources"]), 4)
+        update.git("add", ".")
+        update.git("commit", "-qm", "updated selectors awaiting review")
+        for mode in ("verify", "run"):
+            self.assertEqual(check(mode, "agent-updates-required")["selectorReview"], [fingerprint])
+        helpers["selectors"] = fingerprint["fingerprint"]
+        update.save(Path(update.POLICY), policy)
+        result = check("scan", "scanned")
+        self.assertEqual(result["counts"], {"current": 2})
+        for field in ("selectorReview", "extensionsNeeded", "agentUpdates"):
+            self.assertNotIn(field, result)
+        files[0].write_text("tinyimage.container.image=alpine:3.17\n")
+        self.assertTrue(any("line" in entry for entry in self.inventory()["selectorReview"]))
+        files[0].write_text("tinyimage.container.image=alpine:3.25.1\n" * 2)
+        self.assertTrue(any("duplicate" in entry["source"] for entry in self.inventory()["selectorReview"]))
+        files[0].write_text("tinyimage.container.image=other:3.17\n")
+        self.assertEqual(self.inventory()["followUps"], ["complete-coverage"])
+        files[0].write_text("image.substitutor=example.Custom\n")
+        self.assertEqual(self.inventory()["followUps"], ["complete-coverage"])
 
     def test_helper_age_drift_and_agent_updates(self):
         digest = "sha256:" + "a" * 64

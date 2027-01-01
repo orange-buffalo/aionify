@@ -100,6 +100,11 @@ val e2eTestImplementation by configurations.getting {
     extendsFrom(configurations.testImplementation.get())
 }
 
+tasks.named<ProcessResources>("processE2eTestResources") {
+    // E2E has its own runtime classpath; share only the helper image overrides.
+    from("src/test/resources/testcontainers.properties")
+}
+
 dependencies {
     e2eTestImplementation("org.testcontainers:testcontainers:2.0.5")
     e2eTestImplementation("org.testcontainers:testcontainers-junit-jupiter:2.0.5")
