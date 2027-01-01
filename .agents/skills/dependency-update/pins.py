@@ -182,7 +182,7 @@ def image(path, text, spec):
                              text, label).groups()
     return dict(id="image:" + label, kind="image", name=name, suffix=suffix,
                 current=tag.replace("_", "+"), pinned=digest, paths=[path],
-                digestOnly=spec.get("digestOnly", False), reviewMajor=spec.get("reviewMajor", False))
+                digestOnly=spec.get("digestOnly", False), reviewMajor=name == "postgres" or spec.get("reviewMajor", False))
 
 
 def scan(root, config):

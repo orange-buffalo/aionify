@@ -293,6 +293,36 @@ in `acceptedSources`. With the shared action, review the installer inside
 the pinned action. Keep one literal Bun input pair per workflow in the
 order shown. Both inputs update together without an extra download step.
 
+## Major updates and focused local checks
+
+For every major change, read the publisher's release and migration notes
+across skipped majors. Follow each selector into its consumers. Search
+deployment instructions, templates and commented production examples for
+the old version, paths, defaults and the names of copied files. Record
+whether users keep data across restarts, how they back up and migrate it,
+and what a rollback requires. Fix affected examples together or defer the
+upgrade. A dependency update never authorizes changing live data.
+
+The live scan lists `majorReviews` for images with `reviewMajor` and for
+PostgreSQL automatically. `references` are documentation leads, not a complete
+consumer list. PostgreSQL 18+ images use versioned `PGDATA` by default.
+Check `/var/lib/postgresql` mounts, explicit overrides and old data volumes.
+An image change alone cannot upgrade a database.
+
+Choose checks for the affected paths. Preserve mandatory project gates.
+
+| Change | Local evidence before CI |
+| --- | --- |
+| Package or lock | Frozen install, graph diff and focused tests of affected imports |
+| JVM plugin, library or JDK | Strict artifact verification and compile the consuming source set; test changed APIs |
+| CI action or build tool | Validate workflow syntax and affected setup or build command |
+| Database or service image | Validate Compose and run a database-backed test using the local selector, without CI overrides |
+| Container helper or native builder | Verify each runtime selector and exercise the affected proxy, container or build |
+| Browser driver | Run a representative browser test against the selected driver |
+
+Use CI for full suites it covers. Expand local testing for missing CI
+coverage, a concrete failure or a required project check.
+
 ## GitHub-hosted runners
 
 Pin the OS line, e.g. `runs-on: ubuntu-26.04`, not `ubuntu-latest`.
@@ -316,7 +346,12 @@ dependencies, preinstalled tools, containers and browser support, then run
 the affected jobs on the target before merging.
 
 Inventory lists literal versioned labels under `runnerLabels` by path and
-line for manual review, outside the automatic package updates. It flags
+line. Live scans report `runnerLifecycle` for each distinct label. `listed`
+means the label appears in the available images table with no detected
+warning. This is a title-based screen, not a guarantee of future support.
+For `review`, inspect the listed announcement numbers in `actions/runner-images`.
+Check `unlisted` and `unknown` manually using the commands above; missing
+evidence does not authorize a label change. Inventory flags
 floating and unrecognized selectors for inspection. Review matrix values
 and reusable workflows directly; the scanner does not evaluate workflow YAML.
 
@@ -416,6 +451,12 @@ Example policy fragment:
   checks cover configured direct pins, not the internals of actions or images.
 
 ## Operation
+
+Before a GitHub `run` or `resume`, verify the sibling `privacy-review/scan.py`
+or set `DEPENDENCY_PRIVACY_SCANNER` to an absolute path to a trusted compatible
+Python scanner. Before each push the runner checks the branch, exact PR title
+and body, and outgoing commits. A missing scanner, finding or incomplete
+check stops publication. Review the candidate locally before continuing.
 
 The runner is self-contained. `verify` and `run` require a committed runner
 and policy matching the target revision. Check `status` before starting:

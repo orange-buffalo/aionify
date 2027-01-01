@@ -22,7 +22,7 @@ import jdk
 import pins
 import progress
 import sources
-from github import PullRequest, fetch
+from github import PullRequest, fetch, runner_lifecycle
 from progress import event, save
 from registry import SECONDS, decide, parallel, require, starvation, timestamp, utc
 
@@ -121,6 +121,8 @@ def plan(root, policy, cutoff, history, report):
     keys = {i["id"] for i in items}
     require(items and len(items) == len(keys), "empty or duplicate dependency inventory")
     require(policy.get("manual", {}).keys() <= keys, "missing manual dependency")
+    if report.get("runnerLabels"):
+        report["runnerLifecycle"] = runner_lifecycle(report["runnerLabels"])
     observations = history.with_name("action-refs.json")
     refs = json.loads(observations.read_text()) if observations.exists() else {}
     event("check highest stable versions and publication dates", pins=len(items))
@@ -128,6 +130,9 @@ def plan(root, policy, cutoff, history, report):
     for item in items:
         if item.get("jdbc"):
             indirect.check_jdbc(item, cutoff)
+        if (item.get("reviewMajor") and item.get("latest")
+                and item["latest"].split(".")[0] != item["current"].split(".")[0]):
+            report.setdefault("majorReviews", []).append(migration_review(root, item))
         if item["status"] == "unknown":
             report.setdefault("unknownSources", []).append(item["id"])
     save(observations, refs)
@@ -145,6 +150,29 @@ def plan(root, policy, cutoff, history, report):
                 if i["status"] == "ready":
                     i.update(status="audit", reason="alignment group blocked")
     return items
+
+
+def migration_review(root, item):
+    """Surface deployment consumers even if the configured selector is a test fixture."""
+    paths = sorted(item["paths"])
+    names = [Path(path).name for path in paths]
+    docs = []
+    files = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", cwd=root)
+    for path in files.split("\0"):
+        file = root / path
+        if file.suffix.lower() not in (".md", ".mdx", ".rst", ".adoc", ".txt"):
+            continue
+        if file.resolve() != file or not file.is_file():
+            continue
+        text = file.read_text(errors="replace").lower()
+        if any(name.lower() in text for name in names) or item["name"].lower() in text:
+            docs.append(path)
+    review = dict(id=item["id"], selectors=paths, references=sorted(docs),
+                  check="Trace deployment examples, persistent mounts, backup and upgrade or restore steps.")
+    if item["name"] == "postgres" and int(item["current"].split(".")[0]) < 18 <= int(item["latest"].split(".")[0]):
+        review["storage"] = ("PostgreSQL 18+ default: mount /var/lib/postgresql, not /var/lib/postgresql/data. "
+                             "Check PGDATA overrides and commented examples. Existing data needs migration.")
+    return review
 
 
 def resolve(root, active, policy, cutoff, folder, run):
@@ -453,6 +481,12 @@ def perform(mode, state, folder, report, response=None):
         followups.append("complete-coverage")
     elif report.get("unknownSources"):
         report["notice"] = "Missing release evidence. Defer the affected pins and check the registry results."
+    if any(row["status"] != "listed" for row in report.get("runnerLifecycle", [])):
+        report["notice"] = (report.get("notice", "") + " Check hosted runner support and announcements "
+                             "in runnerLifecycle. No runner label was changed.").strip()
+    if report.get("majorReviews"):
+        report["notice"] = (report.get("notice", "") + " Review deployment and persistent data implications "
+                             "in majorReviews before changing major versions.").strip()
     if report.get("selectorReview"):
         report["notice"] = (report.get("notice", "") + " Review Testcontainers selectors, verify each runtime "
                             "and refresh the fingerprint after checking the helper list. See SETUP.md.").strip()

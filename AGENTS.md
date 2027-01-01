@@ -45,6 +45,9 @@ Project documentation is organized as follows:
   dependency updates and narrow compatibility fixes that preserve behavior,
   inspect the diff and run targeted checks instead. Use CI for full gates
   it covers. Review substantive tooling, security and behavior changes separately.
+- For dependency changes use the focused checks in [development](docs/development.md).
+  Review hosted runner notices and trace major version changes into deployment
+  examples, including persistent volumes in the E2E Compose template.
 - Activate the Temurin JDK pinned in `.sdkmanrc` with `sdk env install` and `sdk env`
   before running Gradle. See [development setup](docs/development.md).
 - Keep Gradle dependency verification strict. Check new artifacts against the

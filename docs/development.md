@@ -51,6 +51,10 @@ the shared PostgreSQL image in CI and E2E Compose, and Gradle pins. These
 include the wrapper, plugins, explicit library versions, ktlint and the
 Micronaut platform in `gradle.properties`. Check the inventory IDs and
 paths when adding a build or test input.
+Check `runnerLifecycle` in the live scan for runner availability and
+retirement announcements. Investigate warnings before changing an OS line.
+Use the focused checks below for the affected dependencies and let CI
+run the full suite unless a specific local risk requires broader testing.
 
 Gradle checks artifact SHA-256 hashes against `gradle/verification-metadata.xml`.
 For updates, compare the resolved graph with this baseline. Verify new
@@ -88,7 +92,16 @@ registry lookup defers that dependency until evidence is available.
   Testcontainers JDBC tag. The inventory checks tag alignment with CI and
   E2E. The live scan checks the current tag's digest and age. When changing it, run a
   database-backed test without `AIONIFY_TEST_POSTGRES_URL`; CI's service
-  overrides the local selector.
+  overrides the local selector. For example:
+
+  ```sh
+  env -u AIONIFY_TEST_POSTGRES_URL ./gradlew test --tests '*TimeLogEntryRepositoryTest'
+  ```
+
+  Confirm the test ran against the selected tag. For major changes, check
+  `majorReviews` and [the deployment guide](deployment.md#running-with-docker-compose).
+  Users copy the E2E Compose file for production. Verify commented volume
+  mounts, `PGDATA` and instructions for migrating existing databases.
 - `tasks.dockerfileNative` in `build.gradle.kts` pins the GraalVM builder
   digest. The scanner checks the Java 25, Oracle Linux 9 release line on
   GHCR. Update the digest and its `delivery.images` tag together, then run
