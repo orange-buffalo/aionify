@@ -311,7 +311,9 @@ def decide(item, cutoff, policy, observations=None):
                 observations[item["id"]] = record
             item["observed"] = record["since"]
         version = maven_key if item["kind"] == "maven" else pins.version
-        if version(v) < version(current):
+        if "fixedTag" in item:
+            require(item["kind"] == "image" and v == current == item["fixedTag"], "fixed image tag changed")
+        elif version(v) < version(current):
             raise ValueError("latest release behind installed pin")
         if (v == current and item.get("pinned") and item["pinned"] != item["identity"]
                 and item["kind"] != "image"):

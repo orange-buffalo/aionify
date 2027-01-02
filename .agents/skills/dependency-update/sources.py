@@ -206,21 +206,27 @@ def inspect(root, files, policy, report, sdk_lines=None):
             local = None
         if kind and path not in configured and not (kind == "container" and (images or local)):
             record(report, path, kind)
-        if name in (".npmrc", ".yarnrc.yml") or (locks and name in ("pip.ini", "pip.conf", "uv.toml")):
+        registry_config = name in (".npmrc", ".yarnrc.yml") or (locks and name in ("pip.ini", "pip.conf", "uv.toml"))
+        if registry_config:
             record(report, path, "registry configuration")
         python = file.suffix == ".py" and not path.startswith(".agents/skills/dependency-update/")
-        if not (kind in ("container", "Gradle", "GitHub Actions", "automation") or path in configured or images
-                or python
-                or name in ("gradle.properties", "testcontainers.properties", "bunfig.toml", "Makefile")
-                or name.endswith(".user.js")
-                or file.suffix in (".sh", ".bash", ".java", ".kt", ".yml", ".yaml", ".mdx")):
-            continue
-        if file.is_symlink() or not file.is_file():
-            record(report, path, "unreadable or linked input")
+        scan_text = (kind in ("container", "Gradle", "GitHub Actions", "automation") or path in configured
+                     or images or python or name.endswith(".user.js")
+                     or name in ("gradle.properties", "testcontainers.properties", "bunfig.toml", "Makefile")
+                     or file.suffix in (".sh", ".bash", ".java", ".kt", ".yml", ".yaml", ".mdx"))
+        if not (scan_text or kind or registry_config):
             continue
         try:
+            if not file.is_file() or file.resolve(strict=True) != file.absolute():
+                record(report, path, "unreadable or linked input")
+                continue
+            if not scan_text:
+                # Check access without parsing an unsupported lockfile as a script.
+                with file.open("rb") as manifest:
+                    manifest.read(1)
+                continue
             text = file.read_text(errors="replace")
-        except OSError:
+        except (OSError, RuntimeError):
             record(report, path, "unreadable or linked input")
             continue
         if python:
@@ -240,11 +246,11 @@ def inspect(root, files, policy, report, sdk_lines=None):
                 record(report, path, "package.json packageManager")
             if "engines" in manifest:
                 engines = manifest["engines"]
-                if (isinstance(engines, dict) and engines.keys() == {"node"}
-                        and isinstance(engines["node"], str)
-                        and re.fullmatch(">=" + pins.TRIPLE, engines["node"])):
+                runtime = next(iter(engines)) if isinstance(engines, dict) and len(engines) == 1 else None
+                if (runtime in ("node", "bun") and isinstance(engines[runtime], str)
+                        and re.fullmatch(">=" + pins.TRIPLE, engines[runtime])):
                     report.setdefault("acceptedSources", []).append(
-                        dict(path=path, source="Node compatibility minimum " + engines["node"]))
+                        dict(path=path, source=f"{runtime.title()} compatibility minimum {engines[runtime]}"))
                 else:
                     record(report, path, "package.json engines")
             for key in ("workspaces", "overrides", "peerDependencies", "resolutions",
