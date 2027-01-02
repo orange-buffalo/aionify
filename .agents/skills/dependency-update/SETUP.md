@@ -210,9 +210,10 @@ entries appear in `manualSources`; changed declarations require review.
 - In a configured Bun root, `packageManager: "bun@1.4.4"` is an exact
   `tool:bun` pin. Keep all such pins and any configured Bun workflow
   version aligned. The same npm, GitHub release, archive and age checks
-  apply. A Node.js minimum such as `"engines": {"node": ">=22.12.0"}`
-  is a compatibility constraint. Check the installed runtime against it
-  when testing. Exact Node pins and other ranges need separate review.
+  apply. A single `engines` minimum such as `{"node": ">=22.12.0"}` or
+  `{"bun": ">=1.3.0"}` is a compatibility constraint. Check the installed
+  runtime against it when testing. Exact pins, other ranges and mixed
+  declarations need separate review.
 - For a direct `electron` dependency, map each Bun root to the targets
   you actually package, for example `"electron": {".": ["linux-x64",
   "linux-arm64"]}`. Compare this list with the packaging scripts. Review
@@ -556,11 +557,18 @@ Example policy fragment:
   For Ubuntu, check Canonical's supported releases (`changelogs.ubuntu.com/meta-release`),
   keep LTS images on LTS and review release migrations. Docker Hub can
   list development tags ahead of release. For Bun and Temurin require the
-  matching tool release tag. For other Docker Hub images
+  matching tool release tag. For other numeric Docker Hub images
   query the public Docker Registry v2 tag list with an anonymous pull token.
   An incomplete list blocks selection. Check Docker Hub's exact manifest digest and
   `tag_last_pushed`, including same-tag rebuilds. `reviewMajor:true` flags
   untested migrations without falling back. Group related runtime/tool pins.
+- For Debian Bookworm slim use `{"path":"Dockerfile","name":"debian",
+  "fixedTag":"bookworm-slim","platforms":["linux/amd64","linux/arm64"]}`.
+  Pin `debian:bookworm-slim@sha256:…` in the Dockerfile. Only digest
+  refreshes of that tag are eligible. Review distribution changes separately.
+  Declare at least one required platform. The scanner checks that exact
+  tag directly. The index and each required platform must pass the cooldown.
+  Other named channels are unsupported.
 - For numeric Docker Hub tags, `versionLine` such as `"3.12"` keeps a
   three-part pin on its required major and minor. Set `platforms` on each
   image to the required subset of `["linux/amd64","linux/arm64"]`.

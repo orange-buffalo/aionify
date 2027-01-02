@@ -164,6 +164,11 @@ def workflow(path, text, config):
 def image(path, text, spec):
     name, suffix = spec["name"], spec.get("suffix", "")
     options = {}
+    if "fixedTag" in spec:
+        require(name == "debian" and spec["fixedTag"] == "bookworm-slim"
+                and "platforms" in spec and spec.keys() <= {"name", "path", "fixedTag", "platforms"},
+                "unsupported fixed image tag")
+        options["fixedTag"] = spec["fixedTag"]
     if "platforms" in spec:
         targets = spec["platforms"]
         require(name != GRAAL and isinstance(targets, list) and targets
@@ -188,7 +193,12 @@ def image(path, text, spec):
                "eclipse-temurin": JDK.replace(r"\+", "_")}.get(name, SEMVER)
     prefix = r"(?<![\w./-])" + re.escape(name)
     label = name + suffix
-    if spec.get("digestOnly"):
+    if "fixedTag" in options:
+        ref = single(rf"""{prefix}[:@][^\s'"]*""", text, label)[0]
+        match = re.fullmatch(rf"{name}:({re.escape(options['fixedTag'])})@({DIGEST})", ref)
+        require(match, "expected a literal fixed Debian tag and digest")
+        tag, digest = match.groups()
+    elif spec.get("digestOnly"):
         require(name == "postgres", "unsupported digest-only format")
         tag = single(rf"// PostgreSQL ({pattern}){re.escape(suffix)};", text, label)[1]
         digest = single(rf"{prefix}@({DIGEST})\b", text, label)[1]
@@ -450,7 +460,9 @@ def docker(item):
         return graal(item)
     name, suffix = item["name"], item["suffix"]
     repo = name if "/" in name else "library/" + name
-    if name == "oven/bun":
+    if "fixedTag" in item:
+        latest = item["fixedTag"]
+    elif name == "oven/bun":
         latest = tool("bun")["latest"]
     elif name == "ubuntu":
         latest = ubuntu_release(item["current"])
@@ -566,6 +578,9 @@ def change(text, item):
         text = text[:step.start(1)] + new + text[step.end(1):step.start(2)] + target[7:] + text[step.end(2):]
     elif item["kind"] == "image":
         suffix = item["suffix"]
+        if "fixedTag" in item:
+            require(old == new == item["fixedTag"] and re.fullmatch(DIGEST, target),
+                    "expected a digest-only refresh of the fixed image tag")
         if item["digestOnly"]:
             replace(f"// PostgreSQL {old}{suffix};", f"// PostgreSQL {new}{suffix};")
             replace(name + "@" + pin, name + "@" + target)

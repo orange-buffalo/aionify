@@ -177,6 +177,55 @@ class Gates(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bun.lock(root)
 
+    def test_debian_fixed_tag_tracks_only_verified_digest_rebuilds(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        path = root / "Dockerfile"
+        old, new = ["sha256:" + c * 64 for c in "ab"]
+        text = f"FROM debian:bookworm-slim@{old} AS runtime\n"
+        path.write_text(text)
+        spec = dict(name="debian", path="Dockerfile", fixedTag="bookworm-slim",
+                    platforms=["linux/amd64", "linux/arm64"])
+        config = dict(images=[spec])
+        item, = pins.scan(root, config)
+        self.assertEqual(item["current"], "bookworm-slim")
+        row = dict(name="bookworm-slim", digest=new, tag_last_pushed=registry.utc(1),
+                   images=[dict(os="linux", architecture=arch, digest=new, last_pushed=registry.utc(t))
+                           for arch, t in (("amd64", 3), ("arm64", 10))])
+        with patch.object(pins, "request", side_effect=lambda url: json.dumps(row)) as request:
+            ready = registry.decide(item.copy(), 10, {})
+            request.assert_called_once_with(pins.HUB + "/library/debian/tags/bookworm-slim")
+            self.assertEqual(ready["status"], "ready")
+            self.assertEqual(registry.decide(item.copy(), 9, {})["status"], "cooling")
+            self.assertEqual(registry.decide(dict(item, pinned=new), 10, {})["status"], "current")
+            self.assertEqual(registry.decide(dict(item, pinned=new), 9, {})["status"], "audit")
+            row["tag_last_pushed"] = registry.utc(11)
+            self.assertEqual(registry.decide(item.copy(), 10, {})["status"], "cooling")
+            row["tag_last_pushed"] = registry.utc(1)
+            row["images"].append(row["images"][0])
+            self.assertEqual(registry.decide(item.copy(), 10, {})["status"], "unknown")
+            row["images"].pop()
+            row["images"].pop()
+            self.assertEqual(registry.decide(item.copy(), 10, {})["status"], "unknown")
+        with self.assertRaises(ValueError):
+            pins.apply(root, [ready], config, 9)
+        with self.assertRaises(ValueError):
+            pins.apply(root, [dict(ready, latest="trixie-slim")], config, 10)
+        self.assertEqual(path.read_text(), text)
+        pins.apply(root, [ready], config, 10)
+        self.assertEqual(path.read_text(), text.replace(old, new))
+        for opt in [dict(name="other"), dict(fixedTag="latest"), dict(suffix="-slim"),
+                    dict(versionLine="12.0"), dict(platforms=[])]:
+            with self.assertRaises(ValueError):
+                pins.image(path.name, text.replace("debian:bookworm-slim",
+                           opt.get("name", "debian") + ":" + opt.get("fixedTag", "bookworm-slim")), spec | opt)
+        for key in ("fixedTag", "platforms"):
+            with self.assertRaises(ValueError):
+                pins.image(path.name, text, {k: v for k, v in spec.items() if k != key})
+        for invalid in [text.replace("bookworm", "trixie"), text.replace("@" + old, ""),
+                        text.replace(old, old + "-extra"), text + text, text + text.replace("bookworm", "trixie")]:
+            with self.assertRaises(ValueError):
+                pins.image(path.name, invalid, spec)
+
     def test_ubuntu_pins_follow_released_lts_not_development_registry_tags(self):
         digest = "sha256:" + "a" * 64
         item = pins.image("Dockerfile", "FROM ubuntu:24.04@" + digest, {"name": "ubuntu"})
@@ -1059,6 +1108,21 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.report["attempts"], 0)
         self.assertEqual(update.git("rev-parse", "HEAD"), self.base)
 
+    def test_bun_compatibility_floor_is_not_a_tool_pin(self):
+        Path("bun.lock").write_text(json.dumps(dict(lockfileVersion=2, workspaces={"": {}}, packages={})))
+        for engines in [{"bun": ">=1.3.0"}, {"bun": "1.3.0"}, {"bun": ">=1.3.0 || >=2.0.0"},
+                        {"bun": ">=1.03.0"}, {"bun": ">=1.3.0", "npm": "10"}, {"bun": None},
+                        {"bun": ">=1.3.0", "node": ">=22.0.0"}, {"bun": ">=1.3"},
+                        {"bun": ">=1.3.0-beta.1"}, {"bun": [">=1.3.0"]}, {}, None]:
+            Path("package.json").write_text(json.dumps(dict(engines=engines)))
+            report = {}
+            self.assertEqual(update.plan_local(self.root, dict(bun=["."]), report), [])
+            if engines == {"bun": ">=1.3.0"}:
+                self.assertNotIn("extensionsNeeded", report)
+                self.assertEqual(report["acceptedSources"][0]["source"], "Bun compatibility minimum >=1.3.0")
+            else:
+                self.assertEqual(report["extensionsNeeded"][0]["source"], "package.json engines")
+
     def test_bun_manager_and_node_minimum(self):
         manifest = Path("package.json")
         package = dict(packageManager="bun@1.4.4", engines={"node": ">=22.12.0"})
@@ -1311,6 +1375,67 @@ class Workflow(unittest.TestCase):
                           ".sdkmanrc", "Dockerfile", "install.sh"})
         self.assertEqual(result["status"], "inventory")
         self.assertEqual(self.inventory("scan")["status"], "blocked")
+
+    def test_inventory_uses_worktree_after_unstaged_deletions(self):
+        obsolete = Path("old role/agents/reviewer.yaml")
+        obsolete.parent.mkdir(parents=True)
+        obsolete.touch()
+        Path("uv.lock").touch()
+        Path("Dockerfile").write_text("FROM postgres:17.1@sha256:" + "c" * 64 + "\n")
+        policy = dict(base="main", gate=dict(type="inventory-only"), delivery=dict(
+            images=[dict(name="postgres", path="Dockerfile")]))
+        update.save(Path(update.POLICY), policy)
+        update.git("add", ".")
+        update.git("commit", "-qm", "legacy files")
+        obsolete.rename("replacement.sh")
+        obsolete.parent.rmdir()
+        Path("uv.lock").unlink()
+        self.assertNotIn("extensionsNeeded", self.inventory())
+        with patch.object(gh_client, "authenticate"), patch.object(pins, "discover", return_value=dict(
+                latest="17.1", identity="sha256:" + "c" * 64, published=registry.utc(1))):
+            self.assertEqual("scanned", update.workflow("scan", policy, self.folder.parent, self.folder, self.report))
+        self.assertEqual(self.report["counts"], {"current": 1})
+        Path("replacement.sh").write_text("curl https://example.org/tool\n")
+        self.assertEqual({g["path"] for g in self.inventory()["extensionsNeeded"]}, {"replacement.sh"})
+        Path("Dockerfile").unlink()
+        self.assertEqual(self.inventory()["status"], "blocked")
+
+    def test_inventory_keeps_unreadable_linked_and_sparse_inputs(self):
+        Path("roles").mkdir()
+        Path("alias").mkdir()
+        for name in ("roles/build.sh", "alias/build.sh", "offline.yaml", "sparse.yaml", "old.sh"):
+            Path(name).touch()
+        update.git("add", ".")
+        update.git("update-index", "--skip-worktree", "sparse.yaml")
+        Path("sparse.yaml").unlink()
+        Path("roles").rename("old-roles")
+        Path("roles").symlink_to("not-present")
+        Path("alias/build.sh").unlink()
+        Path("alias").rmdir()
+        Path("alias").symlink_to("old-roles")
+        Path("old.sh").unlink()
+        Path("old.sh").symlink_to("missing")
+        Path("new.yaml").symlink_to("manifest")
+        Path("uv.lock").symlink_to("manifest")
+        Path("Cargo.lock").touch()
+        Path("requirements.txt").write_text("curl https://example.org/not-a-script")
+        read = Path.open
+
+        def denied(path, *args, **kwargs):
+            if path.name in ("offline.yaml", "Cargo.lock"):
+                raise PermissionError()
+            return read(path, *args, **kwargs)
+
+        with patch.object(Path, "open", denied):
+            update.plan_local(self.root, self.policy, self.report)
+        self.assertEqual({g["path"] for g in self.report["extensionsNeeded"]
+                          if g["source"] == "unreadable or linked input"},
+                         {"roles/build.sh", "alias/build.sh", "offline.yaml", "sparse.yaml", "old.sh", "new.yaml",
+                          "uv.lock", "Cargo.lock"})
+        self.assertEqual([g["source"] for g in self.report["extensionsNeeded"]
+                          if g["path"] == "requirements.txt"], ["Python"])
+        with self.assertRaisesRegex(ValueError, "unverified dependency source"):
+            update.plan(self.root, self.policy, registry.utc(1), {}, {})
 
     def test_adopt_workflow_and_shared_image_before_configuring_a_build_gate(self):
         workflow = ".github/workflows/check.yml"

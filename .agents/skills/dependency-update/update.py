@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -91,10 +92,34 @@ def adapter(report, path, label):
         raise
 
 
+def absent(root, path):
+    """Confirm a Git deletion without following links or treating errors as absence."""
+    try:
+        for part in Path(path).parts:
+            root = root / part
+            if not stat.S_ISDIR(root.lstat().st_mode):
+                return False
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def worktree_files(root):
+    # With --cached and --deleted a missing tracked path has both H and R rows.
+    listing = git("ls-files", "-tz", "--cached", "--others", "--deleted", "--exclude-standard", cwd=root)
+    entries = listing.split("\0")
+    files = {row[2:] for row in entries if row}
+    for row in entries:
+        if row.startswith("R ") and absent(root, row[2:]):
+            files.discard(row[2:])
+    return files
+
+
 def plan_local(root, policy, report):
     event("inventory manifests, locks, tools and CI")
-    files = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", cwd=root)
-    files = set(files.split("\0")) - {"", SKILL + "/guard.gradle"}
+    files = worktree_files(root) - {SKILL + "/guard.gradle"}
     items = []
     if "python" in policy:
         with adapter(report, POLICY, "Python inputs and wheel locks"):
@@ -180,8 +205,7 @@ def migration_review(root, item):
     paths = sorted(item["paths"])
     names = [Path(path).name for path in paths]
     docs = []
-    files = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", cwd=root)
-    for path in files.split("\0"):
+    for path in worktree_files(root):
         file = root / path
         if file.suffix.lower() not in (".md", ".mdx", ".rst", ".adoc", ".txt"):
             continue
